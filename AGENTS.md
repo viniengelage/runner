@@ -1,0 +1,37 @@
+# Instruções para agentes
+
+**Integrando o runner num app?** Siga [`docs/integration.md`](docs/integration.md). Este arquivo é para quem mexe *no runner*.
+
+## Mapa
+
+| Caminho | O que é |
+|---|---|
+| `cmd/runner` | binário: `serve`, `migrate`, `health`, `project ...` |
+| `internal/queue` | jobs no Postgres: enqueue, claim (SKIP LOCKED + limite por fila), finish com fencing, leases, reaper |
+| `internal/worker` | pool: claim → execute → Complete/Retry/Fail, heartbeat, retry com backoff |
+| `internal/dispatch` | `worker.Handler` de produção: POST assinado para o endpoint do projeto |
+| `internal/schedule` | cron sem líder (row lock + idempotency key) |
+| `internal/httpapi` | API `/v1` (Bearer API key) e `/api` do painel (**sem auth**) |
+| `internal/protocol` | contrato com os apps: envelope e assinatura. Mudou aqui, é breaking change |
+| `migrations/` | SQL embutido, aplicado em ordem. **Nunca edite uma migração já commitada**: crie outra |
+| `sdks/typescript` | SDK (cliente + handler da Fetch API), sem dependências |
+| `docs/protocol.md` | contrato HTTP, fonte de verdade para SDKs |
+| `docs/decisions/`, `docs/notes/` | o porquê de cada fase e o que os laboratórios mostraram |
+
+## Regras
+
+- Código, comentários, nomes e logs em inglês; docs em pt-BR.
+- Comentário só para o porquê ou uma restrição invisível no código, nunca para repetir o que a linha faz. Histórico de bugs vai para `docs/notes/`, não para o código.
+- Toda garantia de concorrência tem um teste que a quebra quando a proteção é desligada (veja `TestSchedulerFiresOnce`, `internal/queue/claim_test.go`). Mantenha esse padrão.
+- O runner é um produto independente (decisão 001): nada específico de um cliente no código.
+- Mudou o protocolo? Atualize `docs/protocol.md`, `internal/protocol` e o SDK juntos, com o vetor de teste nos dois lados.
+
+## Antes de dizer que funciona
+
+```sh
+make db                                   # Postgres de dev (porta 5434)
+gofmt -l . && go vet ./... && make test   # go test -race; precisa do banco
+(cd sdks/typescript && bun test && bunx tsc --noEmit)
+```
+
+Para comportamento entre processos (crash, várias instâncias), use os laboratórios em `scripts/lab-*.sh`.

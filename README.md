@@ -70,6 +70,10 @@ await runner.enqueue('email.send', { to }, { idempotencyKey: `welcome:${userId}`
 Bun.serve({ fetch: runner.handler({ 'email.send': (p, job) => send(p) }) });
 ```
 
+## Integrando num app
+
+[`docs/integration.md`](docs/integration.md): passo a passo (banco, compose, projeto, SDK, produtor, consumidor), invariantes, tradução do pg-boss e um plano para o Lastro. Escrito para ser seguido por um agente.
+
 ## Configuração
 
 | Variável | Padrão | |
