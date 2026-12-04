@@ -1,6 +1,7 @@
 package httpapi
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -24,6 +25,8 @@ func registerManage(mux *http.ServeMux, d Deps) {
 	mux.HandleFunc("POST /api/projects", m.createProject)
 	mux.HandleFunc("GET /api/jobs", m.listJobs)
 	mux.HandleFunc("GET /api/jobs/{id}", m.getJob)
+	mux.HandleFunc("POST /api/jobs/{id}/cancel", m.transition(m.Store.Cancel))
+	mux.HandleFunc("POST /api/jobs/{id}/retry", m.transition(m.Store.Requeue))
 	mux.HandleFunc("POST /api/jobs/batch", m.enqueueBatch)
 	mux.HandleFunc("POST /api/jobs/purge", m.purge)
 	mux.HandleFunc("GET /api/timeline", m.timeline)
@@ -96,7 +99,29 @@ func (m *manage) getJob(w http.ResponseWriter, r *http.Request) {
 		internalError(w, m.Logger, err)
 		return
 	}
-	writeJSON(w, http.StatusOK, job)
+	history, err := m.Store.Attempts(r.Context(), job.ID)
+	if err != nil {
+		internalError(w, m.Logger, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, struct {
+		queue.JobRow
+		History []queue.Attempt `json:"history"`
+	}{job, history})
+}
+
+// transition lets the dashboard cancel or retry any job: it looks up the
+// job's project first, since the store methods are scoped by project.
+func (m *manage) transition(op func(ctx context.Context, projectID, id string) (queue.Job, error)) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		row, err := m.Store.GetAny(r.Context(), r.PathValue("id"))
+		if err != nil {
+			writeTransition(w, m.Logger, queue.Job{}, err)
+			return
+		}
+		job, err := op(r.Context(), row.ProjectID, row.ID)
+		writeTransition(w, m.Logger, job, err)
+	}
 }
 
 // enqueueBatch builds simulated workloads: random durations within a range,
@@ -139,7 +164,14 @@ func (m *manage) enqueueBatch(w http.ResponseWriter, r *http.Request) {
 		case roll < req.PanicPct:
 			p["panic"] = true
 		case roll < req.PanicPct+req.FailPct:
-			p["fail"] = fmt.Sprintf("simulated failure #%d", i+1)
+			// Half the failures are transient (gone after 1 or 2 attempts, so the
+			// retry saves them); the other half fail every attempt and end in
+			// the dead letter.
+			if rand.IntN(2) == 0 {
+				p["fail_attempts"] = 1 + rand.IntN(2)
+			} else {
+				p["fail"] = fmt.Sprintf("simulated failure #%d", i+1)
+			}
 		}
 		payloads[i], _ = json.Marshal(p)
 	}

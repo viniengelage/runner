@@ -29,9 +29,16 @@ RUNNER_SIGNING_SECRET=$(go run ./cmd/runner project secret meu-app) bun scripts/
 curl -X POST localhost:8080/v1/jobs -H "Authorization: Bearer $KEY" \
   -d '{"queue": "emails", "payload": {"sleep_ms": 300}}'
 
-curl localhost:8080/v1/jobs/<id> -H "Authorization: Bearer $KEY"
+# com opções de retry e timeout (docs/protocol.md)
+curl -X POST localhost:8080/v1/jobs -H "Authorization: Bearer $KEY" \
+  -d '{"queue": "emails", "payload": {}, "max_attempts": 5, "retry_delay_ms": 5000, "timeout_ms": 60000}'
 
-scripts/demo.sh 200   # enfileira 200 jobs variados (alguns falham)
+curl localhost:8080/v1/jobs/<id> -H "Authorization: Bearer $KEY"
+curl -X POST localhost:8080/v1/jobs/<id>/cancel -H "Authorization: Bearer $KEY"
+curl -X POST localhost:8080/v1/jobs/<id>/retry  -H "Authorization: Bearer $KEY"   # tira do dead letter
+
+scripts/demo.sh 200        # enfileira 200 jobs variados (alguns falham)
+scripts/lab-retry.sh       # cenários de retry contra um app de verdade (IDEMPOTENT=1 para comparar)
 ```
 
 O runner entrega cada job com um `POST` assinado no endpoint do projeto: veja o [protocolo](docs/protocol.md). O endpoint especial `simulate://` usa um handler falso que lê `sleep_ms`, `fail` e `panic` do payload (é o que o painel e o `demo.sh` usam).

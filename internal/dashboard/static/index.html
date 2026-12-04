@@ -8,7 +8,7 @@
 :root {
   --bg: #0b0d10; --panel: #12161b; --panel2: #181d24; --line: #232a33;
   --text: #e6e9ee; --muted: #8a94a3; --dim: #5b6573;
-  --pending: #9ca3af; --running: #4f8cff; --completed: #2fbf71; --failed: #f05252; --warn: #f5a524;
+  --pending: #9ca3af; --running: #4f8cff; --completed: #2fbf71; --failed: #f05252; --warn: #f5a524; --retrying: #f5a524; --cancelled: #6b7280;
   --r: 10px;
 }
 * { box-sizing: border-box; }
@@ -32,7 +32,7 @@ main[hidden] { display: none; }
 .row { display: flex; align-items: center; gap: 8px; }
 .spread { display: flex; align-items: baseline; justify-content: space-between; gap: 12px; }
 
-.stats { display: grid; grid-template-columns: repeat(4, minmax(0,1fr)) minmax(0,2fr); gap: 16px; }
+.stats { display: grid; grid-template-columns: repeat(5, minmax(0,1fr)) minmax(0,2fr); gap: 16px; }
 .stat .v { font-size: 30px; font-weight: 600; font-variant-numeric: tabular-nums; margin-top: 2px; }
 .stat .v small { font-size: 14px; color: var(--muted); font-weight: 400; }
 .stat .l { color: var(--muted); font-size: 12px; display: flex; align-items: center; gap: 6px; }
@@ -83,6 +83,9 @@ td.num { font-variant-numeric: tabular-nums; text-align: right; }
 .pill::before { content: ""; width: 6px; height: 6px; border-radius: 50%; background: currentColor; }
 .pill.pending { color: var(--pending); } .pill.running { color: var(--running); }
 .pill.completed { color: var(--completed); } .pill.failed { color: var(--failed); }
+.pill.cancelled { color: var(--cancelled); } .pill.retrying { color: var(--retrying); }
+.attempts td { padding: 3px 8px 3px 0; font-size: 12px; vertical-align: top; }
+.actions { display: flex; gap: 8px; margin: 12px 0; }
 
 .drawer { position: fixed; top: 0; right: 0; bottom: 0; width: min(520px, 100vw); background: var(--panel); border-left: 1px solid var(--line); padding: 20px; overflow: auto; transform: translateX(100%); transition: transform .2s; z-index: 10; box-shadow: -20px 0 40px rgba(0,0,0,.4); }
 .drawer.open { transform: none; }
@@ -119,6 +122,7 @@ pre { background: var(--bg); border: 1px solid var(--line); border-radius: 8px; 
 <main id="tab-live">
   <section class="stats">
     <div class="panel stat"><div class="l"><i class="sw" style="background:var(--pending)"></i>Na fila</div><div class="v" id="c-pending">–</div></div>
+    <div class="panel stat"><div class="l"><i class="sw" style="background:var(--retrying)"></i>Aguardando retry</div><div class="v" id="c-retrying">–</div></div>
     <div class="panel stat"><div class="l"><i class="sw" style="background:var(--running)"></i>Rodando</div><div class="v" id="c-running">–</div><div class="limit"><i id="c-limit" style="width:0"></i></div></div>
     <div class="panel stat"><div class="l"><i class="sw" style="background:var(--completed)"></i>Concluídos</div><div class="v" id="c-completed">–</div></div>
     <div class="panel stat"><div class="l"><i class="sw" style="background:var(--failed)"></i>Falharam</div><div class="v" id="c-failed">–</div></div>
@@ -131,7 +135,7 @@ pre { background: var(--bg); border: 1px solid var(--line); border-radius: 8px; 
   <section class="grid">
     <aside class="panel">
       <h2>Disparar carga</h2>
-      <p class="hint">Os jobs são executados pelo handler simulado: dormem pelo tempo sorteado e podem falhar ou dar panic.</p>
+      <p class="hint">Os jobs são executados pelo handler simulado: dormem pelo tempo sorteado e podem falhar ou dar panic. Metade das falhas é passageira e o retry resolve; a outra metade esgota as 3 tentativas.</p>
       <div class="presets">
         <button class="ghost" data-preset="burst">Rajada · 200 rápidos</button>
         <button class="ghost" data-preset="slow">30 lentos · 3–6s</button>
@@ -233,7 +237,9 @@ const shortWorker = (w) => (w ? w.split('-').slice(-2).join('-') : '–');
 const ms = (a, b) => (a && b ? Date.parse(b) - Date.parse(a) : null);
 const fmtMs = (v) => (v == null ? '–' : v < 1000 ? `${Math.round(v)}ms` : `${(v / 1000).toFixed(v < 10000 ? 2 : 1)}s`);
 const ago = (t) => { const s = Math.max(0, (serverNow() - Date.parse(t)) / 1000); return s < 60 ? `${Math.floor(s)}s atrás` : s < 3600 ? `${Math.floor(s / 60)}min atrás` : `${Math.floor(s / 3600)}h atrás`; };
-const STATE_PT = { pending: 'na fila', running: 'rodando', completed: 'concluído', failed: 'falhou' };
+const STATE_PT = { pending: 'na fila', running: 'rodando', completed: 'concluído', failed: 'falhou', cancelled: 'cancelado', retrying: 'aguardando retry' };
+// A pending job that already ran is waiting for its next attempt.
+const shownState = (j) => (j.state === 'pending' && j.attempts > 0 ? 'retrying' : j.state);
 
 // ---------- tabs ----------
 $$('nav button').forEach((b) => b.addEventListener('click', () => {
@@ -269,7 +275,7 @@ async function tick() {
 setInterval(() => { if (!document.hidden && state.tab === 'live') tick(); }, 1000);
 
 function renderStats(o) {
-  for (const k of ['pending', 'completed', 'failed']) $(`#c-${k}`).textContent = o.counts[k].toLocaleString('pt-BR');
+  for (const k of ['pending', 'retrying', 'completed', 'failed']) $(`#c-${k}`).textContent = o.counts[k].toLocaleString('pt-BR');
   const workers = Math.max(1, o.workers.filter((w) => w.running > 0 || w.finished_last_minute > 0).length);
   const limit = state.concurrency * workers;
   $('#c-running').innerHTML = `${o.counts.running} <small>/ ${limit}</small>`;
@@ -342,7 +348,7 @@ function renderJobs(jobs) {
   $('#jobs').innerHTML = jobs.length ? jobs.map((j) => `
     <tr data-id="${j.id}">
       <td class="mono">${shortId(j.id)}</td>
-      <td><span class="pill ${j.state}">${STATE_PT[j.state]}</span></td>
+      <td><span class="pill ${shownState(j)}">${STATE_PT[shownState(j)]}</span></td>
       <td>${esc(j.project_slug)}</td>
       <td class="mono">${esc(j.queue)}</td>
       <td class="mono">${esc(shortWorker(j.worker))}</td>
@@ -373,12 +379,12 @@ async function refreshDrawer() {
   $('#drawer').innerHTML = `
     <div class="spread"><h3 class="mono">${shortId(j.id)}</h3><button class="ghost" onclick="closeJob()">fechar ✕</button></div>
     <dl>
-      <dt>estado</dt><dd><span class="pill ${j.state}">${STATE_PT[j.state]}</span></dd>
+      <dt>estado</dt><dd><span class="pill ${shownState(j)}">${STATE_PT[shownState(j)]}</span>${shownState(j) === 'retrying' ? ` em ${fmtMs(Math.max(0, Date.parse(j.run_at) - serverNow()))}` : ''}</dd>
       <dt>id</dt><dd class="mono">${j.id}</dd>
       <dt>projeto</dt><dd>${esc(j.project_slug)}</dd>
       <dt>fila</dt><dd class="mono">${esc(j.queue)}</dd>
       <dt>worker</dt><dd class="mono">${esc(j.worker ?? '–')}</dd>
-      <dt>tentativas</dt><dd>${j.attempts}</dd>
+      <dt>tentativas</dt><dd>${j.attempts} de ${j.max_attempts}</dd>
       <dt>criado</dt><dd>${new Date(j.created_at).toLocaleTimeString('pt-BR')} (${ago(j.created_at)})</dd>
     </dl>
     <h2>Ciclo de vida</h2>
@@ -387,10 +393,22 @@ async function refreshDrawer() {
       ${ran != null ? `<div style="flex:${ran / total};background:var(--${j.state === 'failed' ? 'failed' : j.state === 'running' ? 'running' : 'completed'})" title="executando">${fmtMs(ran)}</div>` : ''}
     </div>
     <p class="hint">Cinza: tempo na fila, de <code>created_at</code> até um worker fazer o claim. Cor: tempo executando, até <code>finished_at</code>.</p>
+    <div class="actions">
+      ${['pending', 'running'].includes(j.state) ? `<button class="ghost" onclick="jobAction('cancel')">Cancelar</button>` : ''}
+      ${['failed', 'cancelled'].includes(j.state) ? `<button class="ghost" onclick="jobAction('retry')">Tentar de novo</button>` : ''}
+    </div>
+    ${j.history?.length ? `<h2>Tentativas</h2><table class="attempts">${j.history.map((a) => `<tr>
+      <td>#${a.attempt}</td><td><span class="pill ${a.outcome}">${STATE_PT[a.outcome]}</span></td>
+      <td>${fmtMs(ms(a.started_at, a.finished_at))}</td><td class="mono">${esc(a.error ?? '')}</td></tr>`).join('')}</table>` : ''}
     ${j.last_error ? `<h2>Erro</h2><div class="err-box mono">${esc(j.last_error)}</div>` : ''}
     <h2>Payload</h2><pre>${esc(JSON.stringify(j.payload, null, 2))}</pre>
     <h2>Linha no banco</h2><pre>${esc(JSON.stringify(j, null, 2))}</pre>`;
 }
+
+async function jobAction(op) {
+  try { await post(`/api/jobs/${state.openJob}/${op}`); await refreshDrawer(); tick(); } catch (e) { alertBox(e.message); }
+}
+function alertBox(text) { const d = $('#drawer'); d.insertAdjacentHTML('afterbegin', `<div class="msg err">${esc(text)}</div>`); }
 
 // ---------- enqueue form ----------
 const PRESETS = {

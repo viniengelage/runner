@@ -7,7 +7,7 @@ Cada fase entrega algo que funciona e tem um tema de estudo. Em toda fase há um
 | 0 | Esqueleto, migrations embutidas, `/health`, compose | Toolchain Go, `context`, desligamento gracioso, advisory lock | ✅ |
 | 1 | Tabela `jobs`, `POST /v1/jobs`, pool de workers com `SKIP LOCKED` | goroutines, channels, disputa por linhas | ✅ |
 | 2 | Despacho HTTP assinado (HMAC) para o endpoint do projeto | Contrato do protocolo, timeouts | ✅ |
-| 3 | Retry com backoff e jitter, dead letter, cancelamento | Entrega at-least-once | |
+| 3 | Retry com backoff e jitter, dead letter, cancelamento | Entrega at-least-once | ✅ |
 | 4 | Leases, heartbeat e reaper | Worker que morre no meio do job | |
 | 5 | Idempotency keys e deduplicação | Por que exactly-once é ilusão | |
 | 6 | Jobs atrasados, cron, eleição de líder | Agendamento distribuído sem disparo duplicado | |

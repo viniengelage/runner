@@ -31,7 +31,7 @@ func setup(t *testing.T, endpoint string, timeout time.Duration) (*Dispatcher, s
 	if err != nil {
 		t.Fatal(err)
 	}
-	job, err := queue.NewStore(pool).Enqueue(ctx, p.ID, "emails", json.RawMessage(`{"to":"a@b.c"}`))
+	job, err := queue.NewStore(pool).Enqueue(ctx, p.ID, "emails", json.RawMessage(`{"to":"a@b.c"}`), queue.Options{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -138,5 +138,47 @@ func TestSimulateEndpoint(t *testing.T) {
 	job.Payload = json.RawMessage(`{"fail":"boom"}`)
 	if err := d.Handle(context.Background(), job); err == nil || err.Error() != "boom" {
 		t.Fatalf("err = %v, want the simulated failure", err)
+	}
+}
+
+func TestRetryableStatuses(t *testing.T) {
+	for status, want := range map[int]bool{500: true, 502: true, 503: true, 408: true, 429: true, 400: false, 401: false, 404: false, 422: false, 302: false} {
+		if got := (&HTTPError{Status: status}).Retryable(); got != want {
+			t.Errorf("status %d retryable = %v, want %v", status, got, want)
+		}
+	}
+}
+
+func TestRetryAfter(t *testing.T) {
+	now := time.Date(2026, 12, 4, 12, 0, 0, 0, time.UTC)
+	cases := map[string]time.Duration{
+		"":                              0,
+		"120":                           2 * time.Minute,
+		"Fri, 04 Dec 2026 12:00:30 GMT": 30 * time.Second,
+		"Fri, 04 Dec 2026 11:00:00 GMT": 0, // in the past
+		"soon":                          0,
+	}
+	for v, want := range cases {
+		if got := parseRetryAfter(v, now); got != want {
+			t.Errorf("parseRetryAfter(%q) = %s, want %s", v, got, want)
+		}
+	}
+}
+
+func TestPerJobTimeout(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		select {
+		case <-time.After(time.Second):
+		case <-r.Context().Done():
+		}
+	}))
+	defer srv.Close()
+
+	d, _, job := setup(t, srv.URL, time.Minute)
+	ms := 100
+	job.TimeoutMS = &ms
+	var timeout *TimeoutError
+	if err := d.Handle(t.Context(), job); !errors.As(err, &timeout) || timeout.After != 100*time.Millisecond {
+		t.Fatalf("err = %v, want a 100ms TimeoutError", err)
 	}
 }

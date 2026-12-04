@@ -23,12 +23,22 @@ import (
 
 var ErrNoEndpoint = errors.New("project has no endpoint configured (runner project endpoint <slug> <url>)")
 
-// HTTPError is a response outside 2xx. Phase 3 uses Status to decide whether a
-// retry makes sense (a 503 might pass next time, a 400 will not).
+// HTTPError is a response outside 2xx.
 type HTTPError struct {
-	Status int
-	Body   string
+	Status     int
+	Body       string
+	retryAfter time.Duration
 }
+
+// Retryable: a 5xx, 408 or 429 may pass next time; any other 4xx (or a 3xx)
+// means the request itself is wrong, and sending it again changes nothing.
+// This is how the app says "don't retry": answer 4xx.
+func (e *HTTPError) Retryable() bool {
+	return e.Status >= 500 || e.Status == http.StatusRequestTimeout || e.Status == http.StatusTooManyRequests
+}
+
+// RetryAfter is the app's own Retry-After header, if it sent one.
+func (e *HTTPError) RetryAfter() time.Duration { return e.retryAfter }
 
 func (e *HTTPError) Error() string {
 	if e.Body == "" {
@@ -98,7 +108,11 @@ func (d *Dispatcher) Handle(ctx context.Context, job queue.Job) error {
 		return fmt.Errorf("encode envelope: %w", err)
 	}
 
-	ctx, cancel := context.WithTimeout(ctx, d.timeout)
+	timeout := d.timeout
+	if job.TimeoutMS != nil {
+		timeout = time.Duration(*job.TimeoutMS) * time.Millisecond
+	}
+	ctx, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()
 
 	req, err := http.NewRequestWithContext(ctx, http.MethodPost, target.Endpoint, bytes.NewReader(body))
@@ -115,7 +129,7 @@ func (d *Dispatcher) Handle(ctx context.Context, job queue.Job) error {
 	resp, err := d.client.Do(req)
 	if err != nil {
 		if errors.Is(err, context.DeadlineExceeded) {
-			return &TimeoutError{After: d.timeout}
+			return &TimeoutError{After: timeout}
 		}
 		return fmt.Errorf("request failed: %w", err)
 	}
@@ -127,5 +141,24 @@ func (d *Dispatcher) Handle(ctx context.Context, job queue.Job) error {
 	if resp.StatusCode >= 200 && resp.StatusCode < 300 {
 		return nil
 	}
-	return &HTTPError{Status: resp.StatusCode, Body: string(bytes.TrimSpace(snippet))}
+	return &HTTPError{
+		Status:     resp.StatusCode,
+		Body:       string(bytes.TrimSpace(snippet)),
+		retryAfter: parseRetryAfter(resp.Header.Get("Retry-After"), d.now()),
+	}
+}
+
+// parseRetryAfter reads both forms of the header: seconds ("120") or an HTTP
+// date ("Wed, 21 Oct 2026 07:28:00 GMT").
+func parseRetryAfter(v string, now time.Time) time.Duration {
+	if v == "" {
+		return 0
+	}
+	if secs, err := strconv.Atoi(v); err == nil && secs > 0 {
+		return time.Duration(secs) * time.Second
+	}
+	if t, err := http.ParseTime(v); err == nil && t.After(now) {
+		return t.Sub(now)
+	}
+	return 0
 }

@@ -2,7 +2,7 @@
 
 Este é o contrato entre o runner e o app que executa os jobs. Ele é o produto: o SDK TypeScript é só o primeiro cliente, e qualquer linguagem que siga este documento funciona.
 
-> Versão 1 (fase 2). Mudar o formato da assinatura ou do envelope é uma mudança incompatível.
+> Versão 1 (fases 2 e 3). Mudar o formato da assinatura ou do envelope é uma mudança incompatível.
 
 ## Visão geral
 
@@ -40,21 +40,56 @@ Runner-Signature: t=1733300000,v1=9b35f372...
 |---|---|
 | `id` | ID do job. **É a chave de idempotência do app**: o mesmo job pode chegar mais de uma vez (veja abaixo). |
 | `queue` | Nome da fila, como foi enfileirado. |
-| `attempt` | Começa em 1. A partir da fase 3, retries incrementam. |
+| `attempt` | Começa em 1 e sobe a cada retry. |
 | `payload` | O JSON enviado em `POST /v1/jobs`, sem alteração de conteúdo. |
 | `created_at` | Quando o job foi enfileirado. |
 
 ## A resposta
 
-| O app responde | O runner registra |
+| O app responde | O runner faz |
 |---|---|
 | `2xx` | `completed`. O corpo é ignorado. |
-| Qualquer outro status | `failed`, com `app answered <status>: <primeiro 1 KB do corpo>` em `last_error`. |
-| `3xx` | `failed`. **Redirects não são seguidos.** |
-| Nada dentro de `RUNNER_DISPATCH_TIMEOUT` (30 s) | `failed`, com `no answer within ...`. |
-| Erro de conexão (DNS, recusada, TLS) | `failed`, com a mensagem do erro. |
+| `5xx`, `408`, `429` | Falha **retentável**: tenta de novo com backoff, até `max_attempts`. |
+| Outro `4xx` | Falha **final**, sem retry. É assim que o app diz "este pedido nunca vai dar certo" (payload inválido, registro apagado). |
+| `3xx` | Falha final. **Redirects não são seguidos.** |
+| Nada dentro do timeout | Retentável, com `no answer within ...`. O app pode ter feito o trabalho. |
+| Erro de conexão (DNS, recusada, TLS) | Retentável. |
 
-A partir da fase 3, falhas passam a ser retentadas com backoff; o status vai separar o que vale retentar (`5xx`, `429`, timeout) do que não vale (`4xx`).
+`last_error` guarda `app answered <status>: <primeiro 1 KB do corpo>`, e cada tentativa fica registrada em `job_attempts`.
+
+### Retry-After
+
+Se o app responder com `Retry-After` (em segundos, `120`, ou data HTTP), o runner espera esse tempo em vez do backoff, até o máximo de 1 hora. Serve para "estou sobrecarregado, volte em 30 s" e para limites de taxa de terceiros.
+
+### Backoff
+
+Sem `Retry-After`, a espera depois da tentativa *n* é sorteada entre `retry_delay_ms × 2^(n-1) / 2` e `retry_delay_ms × 2^(n-1)`, com teto de 1 hora. Com o padrão de 1 s: 0,5–1 s, 1–2 s, 2–4 s...
+
+## Opções por job
+
+Em `POST /v1/jobs`, ao lado de `queue` e `payload`:
+
+| Campo | Padrão | |
+|---|---|---|
+| `max_attempts` | `3` | Total de tentativas, a primeira incluída (1–100). |
+| `retry_delay_ms` | `1000` | Base do backoff (0–3600000). `0` retenta imediatamente. |
+| `timeout_ms` | `RUNNER_DISPATCH_TIMEOUT` | Quanto esperar a resposta em cada tentativa (100–900000). |
+
+Equivalência com o pg-boss: `retryLimit: 3` → `max_attempts: 4`; `retryDelay: 5` → `retry_delay_ms: 5000`; `expireInSeconds: 600` → `timeout_ms: 600000`. O backoff é sempre exponencial.
+
+## Estados
+
+```
+pending ──▶ running ──▶ completed
+   ▲           │
+   └── retry ──┤ (falha retentável e ainda há tentativas: volta com run_at no futuro)
+               ├──▶ failed      (sem tentativas ou falha final: o "dead letter")
+               └──▶ cancelled   (POST /v1/jobs/{id}/cancel)
+```
+
+- `POST /v1/jobs/{id}/cancel`: para jobs `pending` ou `running`. Um job rodando **não é interrompido** (a chamada HTTP já saiu), mas o resultado é descartado e não há retry.
+- `POST /v1/jobs/{id}/retry`: para jobs `failed` ou `cancelled`. Dá **uma tentativa a mais**, agora.
+- Fora desses estados, as duas respondem `409`.
 
 ## Assinatura
 
@@ -91,7 +126,7 @@ Implementações de referência: `internal/protocol` (Go) e `scripts/receiver.ts
 
 ## Entrega pelo menos uma vez
 
-O runner **não consegue garantir** que o job rodou uma vez só. O caso clássico: o app terminou o trabalho, mas a resposta não chegou (timeout, conexão caiu). O runner registra falha, e com retries (fase 3) vai mandar de novo.
+O runner **não consegue garantir** que o job rodou uma vez só. O caso clássico: o app terminou o trabalho, mas a resposta não chegou (timeout, conexão caiu). O runner registra uma falha retentável e **manda de novo**.
 
 Por isso: **o app deve tratar `id` como chave de idempotência**. Antes de efeitos colaterais irreversíveis (enviar e-mail, cobrar, emitir nota), confira se aquele `id` já foi processado.
 

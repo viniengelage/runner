@@ -13,7 +13,9 @@ import (
 	"github.com/viniengelage/runner/internal/queue"
 )
 
-// Handler does the actual work of a job. Returning an error marks the job failed.
+// Handler does the actual work of a job. Returning an error fails the attempt:
+// the job is retried with backoff unless it is out of attempts or the error
+// says it is not retryable (see Permanent).
 type Handler interface {
 	Handle(ctx context.Context, job queue.Job) error
 }
@@ -132,16 +134,33 @@ func (p *Pool) execute(ctx context.Context, job queue.Job) {
 	writeCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
 	defer cancel()
 
-	if err != nil {
-		log.Warn("job failed", "err", err, "took", time.Since(start))
-		if err := p.store.Fail(writeCtx, job.ID, p.id, err.Error()); err != nil {
-			log.Error("record failure", "err", err)
+	var applied bool
+	var writeErr error
+	switch {
+	case err == nil:
+		log.Info("job completed", "took", time.Since(start))
+		applied, writeErr = p.store.Complete(writeCtx, job.ID, p.id)
+
+	case job.Attempts < job.MaxAttempts && retryable(err):
+		delay := retryDelay(err, time.Duration(job.RetryDelayMS)*time.Millisecond, job.Attempts)
+		log.Warn("job failed, will retry", "err", err, "took", time.Since(start),
+			"retry_in", delay.Round(time.Millisecond), "max_attempts", job.MaxAttempts)
+		applied, writeErr = p.store.Retry(writeCtx, job.ID, p.id, err.Error(), delay)
+
+	default:
+		reason := "out of attempts"
+		if !retryable(err) {
+			reason = "not retryable"
 		}
-		return
+		log.Error("job failed for good", "err", err, "took", time.Since(start), "why", reason)
+		applied, writeErr = p.store.Fail(writeCtx, job.ID, p.id, err.Error())
 	}
-	log.Info("job completed", "took", time.Since(start))
-	if err := p.store.Complete(writeCtx, job.ID, p.id); err != nil {
-		log.Error("record completion", "err", err)
+
+	if writeErr != nil {
+		log.Error("record result", "err", writeErr)
+	} else if !applied {
+		// Someone changed the job while it ran: today only a cancel does that.
+		log.Warn("job changed while running (cancelled?): result discarded")
 	}
 }
 

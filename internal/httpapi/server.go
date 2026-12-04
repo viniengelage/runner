@@ -28,6 +28,8 @@ func NewHandler(d Deps) http.Handler {
 	auth := requireAPIKey(d.Pool, d.Logger)
 	mux.Handle("POST /v1/jobs", auth(enqueueJob(d.Store, d.Logger)))
 	mux.Handle("GET /v1/jobs/{id}", auth(getJob(d.Store, d.Logger)))
+	mux.Handle("POST /v1/jobs/{id}/cancel", auth(transitionJob(d.Store.Cancel, d.Logger)))
+	mux.Handle("POST /v1/jobs/{id}/retry", auth(transitionJob(d.Store.Requeue, d.Logger)))
 
 	registerManage(mux, d)
 	if d.Dashboard != nil {

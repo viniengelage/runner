@@ -48,13 +48,17 @@ type TimelineItem struct {
 const throughputWindow = 60
 
 func (s *Store) Overview(ctx context.Context) (Overview, error) {
-	o := Overview{Counts: map[string]int{StatePending: 0, StateRunning: 0, StateCompleted: 0, StateFailed: 0}}
+	o := Overview{Counts: map[string]int{StatePending: 0, StateRunning: 0, StateCompleted: 0, StateFailed: 0, StateCancelled: 0, "retrying": 0}}
 
 	if err := s.pool.QueryRow(ctx, `SELECT now()`).Scan(&o.Now); err != nil {
 		return o, err
 	}
 
-	rows, err := s.pool.Query(ctx, `SELECT state, count(*) FROM jobs GROUP BY state`)
+	// A pending job that already ran is waiting for a retry: counted apart, so
+	// "na fila" means jobs that never ran.
+	rows, err := s.pool.Query(ctx, `
+		SELECT CASE WHEN state = 'pending' AND attempts > 0 THEN 'retrying' ELSE state END, count(*)
+		FROM jobs GROUP BY 1`)
 	if err != nil {
 		return o, err
 	}
@@ -78,9 +82,9 @@ func (s *Store) Overview(ctx context.Context) (Overview, error) {
 	}
 	rows, err = s.pool.Query(ctx, `
 		SELECT date_trunc('second', finished_at) AS t,
-		       count(*) FILTER (WHERE state = 'completed'),
-		       count(*) FILTER (WHERE state = 'failed')
-		FROM jobs
+		       count(*) FILTER (WHERE outcome = 'completed'),
+		       count(*) FILTER (WHERE outcome = 'failed')
+		FROM job_attempts
 		WHERE finished_at >= $1
 		GROUP BY 1`, start)
 	if err != nil {
@@ -119,8 +123,7 @@ func (s *Store) Overview(ctx context.Context) (Overview, error) {
 func (s *Store) Recent(ctx context.Context, state string, limit int) ([]JobRow, error) {
 	// ORDER BY id works as "newest first" because ids are UUID v7.
 	rows, err := s.pool.Query(ctx, `
-		SELECT j.id, j.project_id, j.queue, j.payload, j.state, j.attempts, j.last_error, j.worker,
-		       j.run_at, j.created_at, j.started_at, j.finished_at, p.slug AS project_slug
+		SELECT `+claimedColumns+`, p.slug AS project_slug
 		FROM jobs j JOIN projects p ON p.id = j.project_id
 		WHERE $1 = '' OR j.state = $1
 		ORDER BY j.id DESC
@@ -137,8 +140,7 @@ func (s *Store) GetAny(ctx context.Context, id string) (JobRow, error) {
 		return JobRow{}, ErrNotFound
 	}
 	rows, err := s.pool.Query(ctx, `
-		SELECT j.id, j.project_id, j.queue, j.payload, j.state, j.attempts, j.last_error, j.worker,
-		       j.run_at, j.created_at, j.started_at, j.finished_at, p.slug AS project_slug
+		SELECT `+claimedColumns+`, p.slug AS project_slug
 		FROM jobs j JOIN projects p ON p.id = j.project_id
 		WHERE j.id = $1`, uuid)
 	if err != nil {
@@ -151,13 +153,18 @@ func (s *Store) GetAny(ctx context.Context, id string) (JobRow, error) {
 	return job, err
 }
 
-// Timeline returns jobs that ran (or are running) within the last window.
+// Timeline returns the attempts that ran within the last window, plus the ones
+// running now. It reads job_attempts so a failed attempt that went back to the
+// queue for a retry still shows up.
 func (s *Store) Timeline(ctx context.Context, window time.Duration) ([]TimelineItem, error) {
 	rows, err := s.pool.Query(ctx, `
-		SELECT id, worker, state, queue, started_at, finished_at
+		SELECT a.job_id AS id, a.worker, a.outcome AS state, j.queue, a.started_at, a.finished_at
+		FROM job_attempts a JOIN jobs j ON j.id = a.job_id
+		WHERE a.finished_at > now() - make_interval(secs => $1)
+		UNION ALL
+		SELECT id, worker, state, queue, started_at, NULL
 		FROM jobs
-		WHERE worker IS NOT NULL AND started_at IS NOT NULL
-		  AND (state = 'running' OR finished_at > now() - make_interval(secs => $1))
+		WHERE state = 'running'
 		ORDER BY started_at
 		LIMIT 3000`, window.Seconds())
 	if err != nil {
@@ -166,8 +173,8 @@ func (s *Store) Timeline(ctx context.Context, window time.Duration) ([]TimelineI
 	return pgx.CollectRows(rows, pgx.RowToStructByName[TimelineItem])
 }
 
-// PurgeFinished deletes completed and failed jobs, to start a demo from a clean slate.
+// PurgeFinished deletes finished jobs, to start a demo from a clean slate.
 func (s *Store) PurgeFinished(ctx context.Context) (int64, error) {
-	tag, err := s.pool.Exec(ctx, `DELETE FROM jobs WHERE state IN ('completed', 'failed')`)
+	tag, err := s.pool.Exec(ctx, `DELETE FROM jobs WHERE state IN ('completed', 'failed', 'cancelled')`)
 	return tag.RowsAffected(), err
 }
