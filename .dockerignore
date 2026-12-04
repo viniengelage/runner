@@ -1,0 +1,8 @@
+.git
+bin
+dist
+docs
+sdks
+**/node_modules
+.DS_Store
+.claude

@@ -4,10 +4,12 @@ import (
 	"context"
 	"fmt"
 	"log/slog"
+	"net/http"
 	"os"
 	"os/signal"
 	"strings"
 	"syscall"
+	"time"
 	// Embeds the timezone database, so schedules with a timezone work even in
 	// a minimal container image with no /usr/share/zoneinfo.
 	_ "time/tzdata"
@@ -30,6 +32,7 @@ const usage = `usage: runner <command>
 commands:
   serve                        apply migrations, start the HTTP API and the workers
   migrate                      apply pending database migrations and exit
+  health                       exit 0 if the local server answers /health (container healthcheck)
   project create <slug> [name] [--endpoint URL]
                                create a project and print its API key
   project endpoint <slug> <url> set where the project's jobs are POSTed
@@ -60,6 +63,9 @@ func main() {
 }
 
 func run(ctx context.Context, args []string, logger *slog.Logger) error {
+	if args[0] == "health" {
+		return health()
+	}
 	cfg, err := config.Load()
 	if err != nil {
 		return err
@@ -192,4 +198,26 @@ func takeFlag(args []string, name string) (string, []string) {
 		}
 	}
 	return value, rest
+}
+
+// health is the container healthcheck: the image has no curl. It reads only
+// RUNNER_HTTP_ADDR, so it works without DATABASE_URL in the probe's env.
+func health() error {
+	addr := os.Getenv("RUNNER_HTTP_ADDR")
+	if addr == "" {
+		addr = ":8080"
+	}
+	if strings.HasPrefix(addr, ":") {
+		addr = "127.0.0.1" + addr
+	}
+	client := http.Client{Timeout: 2 * time.Second}
+	resp, err := client.Get("http://" + addr + "/health")
+	if err != nil {
+		return err
+	}
+	resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		return fmt.Errorf("health: %s", resp.Status)
+	}
+	return nil
 }

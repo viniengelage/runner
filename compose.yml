@@ -18,5 +18,16 @@ services:
       timeout: 3s
       retries: 30
 
+  # The runner itself, from the Dockerfile. `make dev` runs it with go run
+  # instead; this is for trying the image: docker compose --profile app up
+  runner:
+    build: .
+    profiles: [app]
+    depends_on:
+      db: { condition: service_healthy }
+    environment:
+      DATABASE_URL: postgres://runner:runner@db:5432/runner?sslmode=disable
+    ports: ["127.0.0.1:8080:8080"]
+
 volumes:
   pgdata:
