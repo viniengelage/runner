@@ -44,6 +44,9 @@ curl -X POST localhost:8080/v1/jobs -H "Authorization: Bearer $KEY" -d '{"queue"
 curl -X PUT localhost:8080/v1/schedules/lembrete-diario -H "Authorization: Bearer $KEY" \
   -d '{"queue": "reminders", "cron": "0 8 * * 1-5", "timezone": "America/Sao_Paulo", "payload": {}}'
 
+# no máximo 2 jobs desta fila ao mesmo tempo, em todas as instâncias
+curl -X PUT localhost:8080/v1/queues/invoices -H "Authorization: Bearer $KEY" -d '{"concurrency": 2}'
+
 curl localhost:8080/v1/jobs/<id> -H "Authorization: Bearer $KEY"
 curl -X POST localhost:8080/v1/jobs/<id>/cancel -H "Authorization: Bearer $KEY"
 curl -X POST localhost:8080/v1/jobs/<id>/retry  -H "Authorization: Bearer $KEY"   # tira do dead letter
@@ -52,6 +55,7 @@ scripts/demo.sh 200        # enfileira 200 jobs variados (alguns falham)
 scripts/lab-retry.sh       # cenários de retry contra um app de verdade (IDEMPOTENT=1 para comparar)
 scripts/lab-crash.sh kill  # uma instância morre no meio dos jobs; outra recupera (ou: pause)
 scripts/lab-cron.sh        # três instâncias, um cron por minuto: quantos jobs nascem?
+scripts/lab-limit.sh 2     # fila limitada a 2 com três instâncias: qual o pico?
 ```
 
 O runner entrega cada job com um `POST` assinado no endpoint do projeto: veja o [protocolo](docs/protocol.md). O endpoint especial `simulate://` usa um handler falso que lê `sleep_ms`, `fail` e `panic` do payload (é o que o painel e o `demo.sh` usam).

@@ -187,38 +187,6 @@ func (s *Store) Get(ctx context.Context, projectID, id string) (Job, error) {
 	return job, err
 }
 
-// Claim atomically takes up to limit pending jobs and marks them running.
-//
-// FOR UPDATE locks the selected rows until the statement commits; SKIP LOCKED
-// makes concurrent claimers pass over rows another claimer already holds
-// instead of waiting for them. Together: every job goes to exactly one worker,
-// and workers never block each other (docs/notes/fase-1.md).
-//
-// The job is leased until now() + lease. Without a heartbeat renewing it, the
-// reaper takes it back after that (ReapExpired).
-func (s *Store) Claim(ctx context.Context, workerID string, limit int, lease time.Duration) ([]Job, error) {
-	rows, err := s.pool.Query(ctx, `
-		WITH next AS (
-			SELECT id FROM jobs
-			WHERE state = 'pending' AND run_at <= now()
-			ORDER BY run_at, id
-			LIMIT $1
-			FOR UPDATE SKIP LOCKED
-		)
-		UPDATE jobs j
-		SET state = 'running', attempts = j.attempts + 1, worker = $2, started_at = now(),
-		    lease_until = now() + make_interval(secs => $3)
-		FROM next
-		WHERE j.id = next.id
-		RETURNING `+claimedColumns,
-		limit, workerID, lease.Seconds(),
-	)
-	if err != nil {
-		return nil, err
-	}
-	return pgx.CollectRows(rows, pgx.RowToStructByName[Job])
-}
-
 // Complete, Retry and Fail record the end of an attempt.
 //
 // They only touch the job if it is still running the same attempt under the

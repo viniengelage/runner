@@ -136,3 +136,21 @@ func TestScheduleAPI(t *testing.T) {
 		t.Fatalf("delete again: %d, want 404", status)
 	}
 }
+
+func TestQueueAPI(t *testing.T) {
+	srv, key := newTestServer(t)
+	if status, q := call(t, srv, key, "PUT", "/v1/queues/ai.task", `{"concurrency":2}`); status != 200 || q["concurrency"] != float64(2) {
+		t.Fatalf("set: %d %v", status, q)
+	}
+	if status, q := call(t, srv, key, "PUT", "/v1/queues/ai.task", `{"concurrency":null}`); status != 200 || q["concurrency"] != nil {
+		t.Fatalf("unset: %d %v", status, q)
+	}
+	for body, want := range map[string]int{`{"concurrency":0}`: 400, `{"limit":2}`: 400} {
+		if status, _ := call(t, srv, key, "PUT", "/v1/queues/ai.task", body); status != want {
+			t.Errorf("%s: %d, want %d", body, status, want)
+		}
+	}
+	if status, _ := call(t, srv, key, "PUT", "/v1/queues/Bad Name", `{}`); status != 400 && status != 404 {
+		t.Errorf("bad name: %d", status)
+	}
+}

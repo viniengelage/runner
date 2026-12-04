@@ -33,6 +33,9 @@ func NewHandler(d Deps) http.Handler {
 	mux.Handle("POST /v1/jobs/{id}/cancel", auth(transitionJob(d.Store.Cancel, d.Logger)))
 	mux.Handle("POST /v1/jobs/{id}/retry", auth(transitionJob(d.Store.Requeue, d.Logger)))
 
+	mux.Handle("GET /v1/queues", auth(listQueues(d.Store, d.Logger)))
+	mux.Handle("PUT /v1/queues/{name}", auth(putQueue(d.Store, d.Logger)))
+
 	if d.Schedules != nil {
 		mux.Handle("GET /v1/schedules", auth(listSchedules(d.Schedules, d.Logger)))
 		mux.Handle("GET /v1/schedules/{key}", auth(getSchedule(d.Schedules, d.Logger)))

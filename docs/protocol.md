@@ -94,6 +94,15 @@ PUT /v1/schedules/{key}
 - `GET /v1/schedules`, `GET /v1/schedules/{key}`, `DELETE /v1/schedules/{key}` (`204`; jobs já criados continuam).
 - Chave: 1–255 caracteres entre letras, dígitos, `.`, `_`, `:` e `-`.
 
+## Limite de concorrência por fila
+
+```http
+PUT /v1/queues/{name}
+{"concurrency": 2}
+```
+
+No máximo 2 jobs da fila rodando ao mesmo tempo, **somando todas as instâncias do runner**. `{"concurrency": null}` remove o limite. `GET /v1/queues` lista as configurações. A fila não precisa existir antes: a configuração e os jobs só a referenciam pelo nome.
+
 ## Estados
 
 ```
