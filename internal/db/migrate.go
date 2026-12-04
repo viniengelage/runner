@@ -30,14 +30,24 @@ func Migrate(ctx context.Context, url, schema string, logger *slog.Logger) error
 	defer conn.Exec(context.Background(), "SELECT pg_advisory_unlock(hashtext($1))", lockKey)
 
 	ident := pgx.Identifier{schema}.Sanitize()
-	setup := []string{
-		"CREATE SCHEMA IF NOT EXISTS " + ident,
-		"SET search_path TO " + ident,
+	// CREATE SCHEMA IF NOT EXISTS checks the database CREATE privilege even
+	// when the schema exists: skip it, so a role that only owns a schema made
+	// by a DBA can still migrate it.
+	var exists bool
+	if err := conn.QueryRow(ctx, "SELECT EXISTS (SELECT 1 FROM pg_namespace WHERE nspname = $1)", schema).Scan(&exists); err != nil {
+		return fmt.Errorf("check schema %s: %w", schema, err)
+	}
+	var setup []string
+	if !exists {
+		setup = append(setup, "CREATE SCHEMA "+ident)
+	}
+	setup = append(setup,
+		"SET search_path TO "+ident,
 		`CREATE TABLE IF NOT EXISTS schema_migrations (
 			version    text PRIMARY KEY,
 			applied_at timestamptz NOT NULL DEFAULT now()
 		)`,
-	}
+	)
 	for _, stmt := range setup {
 		if _, err := conn.Exec(ctx, stmt); err != nil {
 			return fmt.Errorf("prepare schema %s: %w", schema, err)
