@@ -60,6 +60,16 @@ scripts/lab-limit.sh 2     # fila limitada a 2 com três instâncias: qual o pic
 
 O runner entrega cada job com um `POST` assinado no endpoint do projeto: veja o [protocolo](docs/protocol.md). O endpoint especial `simulate://` usa um handler falso que lê `sleep_ms`, `fail` e `panic` do payload (é o que o painel e o `demo.sh` usam).
 
+## SDK TypeScript
+
+[`sdks/typescript`](sdks/typescript): cliente tipado (enfileirar, cron, limites) e um handler da Fetch API que verifica a assinatura e roteia por fila. Tem um guia de migração do pg-boss.
+
+```ts
+const runner = createRunner<Queues>({ url, apiKey, signingSecret });
+await runner.enqueue('email.send', { to }, { idempotencyKey: `welcome:${userId}` });
+Bun.serve({ fetch: runner.handler({ 'email.send': (p, job) => send(p) }) });
+```
+
 ## Configuração
 
 | Variável | Padrão | |

@@ -1,0 +1,19 @@
+{
+  "name": "runner-sdk",
+  "version": "0.1.0",
+  "description": "TypeScript client and request handler for the runner job queue (name is provisional)",
+  "type": "module",
+  "license": "MIT",
+  "exports": {
+    ".": "./src/index.ts"
+  },
+  "files": ["src"],
+  "scripts": {
+    "test": "bun test",
+    "typecheck": "tsc --noEmit"
+  },
+  "devDependencies": {
+    "@types/bun": "latest",
+    "typescript": "^5.6.0"
+  }
+}
