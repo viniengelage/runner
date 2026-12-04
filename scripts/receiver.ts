@@ -1,5 +1,5 @@
-// A minimal app that receives jobs from the runner: the TypeScript side of
-// docs/protocol.md, and a preview of what the SDK (phase 8) will hide.
+// A minimal app that receives jobs from the runner with no SDK: the protocol
+// (docs/protocol.md) by hand. The labs use it; apps should use sdks/typescript.
 //
 //   RUNNER_SIGNING_SECRET=$(go run ./cmd/runner project secret <slug>) bun scripts/receiver.ts
 //

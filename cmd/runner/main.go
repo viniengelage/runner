@@ -50,10 +50,8 @@ func main() {
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
 
-	// Logs go to stderr, data to stdout: `KEY=$(runner project create ...)`
-	// must capture only the key. With logs on stdout, the first run after a
-	// new migration captured "migration applied" lines too, and the broken
-	// Authorization header made every request a 400 (docs/notes/fase-6.md).
+	// Logs go to stderr, data to stdout, so `KEY=$(runner project create ...)`
+	// captures only the key (docs/notes/fase-6.md).
 	logger := slog.New(slog.NewTextHandler(os.Stderr, nil))
 
 	if err := run(ctx, os.Args[1:], logger); err != nil {

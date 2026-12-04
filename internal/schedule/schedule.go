@@ -79,10 +79,9 @@ type Store struct{ pool *pgxpool.Pool }
 
 func NewStore(pool *pgxpool.Pool) *Store { return &Store{pool: pool} }
 
-// Upsert creates or replaces the schedule for key. It is meant to be called
-// repeatedly with the same spec (Lastro syncs its routines every minute), so
-// an unchanged cron and timezone keep next_run_at: recomputing it from "now"
-// could skip a run that is due this very second.
+// Upsert creates or replaces the schedule for key. Clients call it repeatedly
+// with the same spec (a periodic sync), so an unchanged cron and timezone keep
+// next_run_at: recomputing it from "now" could skip a run due this very second.
 func (s *Store) Upsert(ctx context.Context, projectID, key string, spec Spec) (Schedule, bool, error) {
 	if spec.Timezone == "" {
 		spec.Timezone = "UTC"

@@ -79,8 +79,8 @@ type Querier interface {
 
 const columns = `id, project_id, queue, payload, state, attempts, last_error, worker, max_attempts, retry_delay_ms, timeout_ms, idempotency_key, schedule_id, lease_until, run_at, created_at, started_at, finished_at`
 
-// Same columns, qualified, for queries that join or alias jobs as j.
-const claimedColumns = `j.id, j.project_id, j.queue, j.payload, j.state, j.attempts, j.last_error, j.worker, j.max_attempts, j.retry_delay_ms, j.timeout_ms, j.idempotency_key, j.schedule_id, j.lease_until, j.run_at, j.created_at, j.started_at, j.finished_at`
+// columns qualified with j., for queries that alias jobs as j.
+const qualifiedColumns = `j.id, j.project_id, j.queue, j.payload, j.state, j.attempts, j.last_error, j.worker, j.max_attempts, j.retry_delay_ms, j.timeout_ms, j.idempotency_key, j.schedule_id, j.lease_until, j.run_at, j.created_at, j.started_at, j.finished_at`
 
 type Store struct {
 	pool *pgxpool.Pool
@@ -128,7 +128,6 @@ func EnqueueWith(ctx context.Context, db Querier, projectID, queue string, paylo
 
 	// The key was taken. Return that job, if it is the same request. Payloads
 	// are compared as jsonb, so key order and spacing do not matter.
-	var same bool
 	rows, err = db.Query(ctx, `
 		SELECT `+columns+`, (queue = $3 AND payload = $4::jsonb) AS same
 		FROM jobs WHERE project_id = $1 AND idempotency_key = $2`,
@@ -147,11 +146,10 @@ func EnqueueWith(ctx context.Context, db Querier, projectID, queue string, paylo
 		// statements: rare enough to surface as an error the client retries.
 		return Job{}, false, fmt.Errorf("idempotency key lookup: %w", err)
 	}
-	job, same = existing.Job, existing.Same
-	if !same {
-		return job, false, ErrKeyReused
+	if !existing.Same {
+		return existing.Job, false, ErrKeyReused
 	}
-	return job, false, nil
+	return existing.Job, false, nil
 }
 
 // EnqueueBatch inserts many jobs in one statement: unnest turns the array

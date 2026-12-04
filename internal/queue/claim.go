@@ -113,7 +113,7 @@ func claimFrom(ctx context.Context, tx pgx.Tx, filter string, limit int, workerI
 		    lease_until = now() + make_interval(secs => $3)
 		FROM next
 		WHERE j.id = next.id
-		RETURNING `+claimedColumns,
+		RETURNING `+qualifiedColumns,
 		append([]any{limit, workerID, lease.Seconds()}, args...)...,
 	)
 	if err != nil {

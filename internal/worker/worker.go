@@ -33,10 +33,9 @@ type Config struct {
 	// expired leases at the same pace. Default 30s.
 	LeaseDuration time.Duration
 
-	// pauseHeartbeat freezes the heartbeat and the reaper, as if the process
-	// were stopped (GC pause, SIGSTOP, a VM migration) while its jobs keep
-	// going. Tests only.
-	pauseHeartbeat bool
+	// frozen stops the heartbeat and the reaper while jobs keep running, as a
+	// stopped process would (GC pause, SIGSTOP). Tests only.
+	frozen bool
 }
 
 // Pool claims jobs from the queue and runs each in its own goroutine, never
@@ -247,7 +246,7 @@ func (p *Pool) heartbeatLoop(ctx context.Context) {
 			return
 		case <-t.C:
 		}
-		if p.cfg.pauseHeartbeat {
+		if p.cfg.frozen {
 			continue
 		}
 
@@ -299,7 +298,7 @@ func (p *Pool) reapLoop(ctx context.Context) {
 			return
 		case <-t.C:
 		}
-		if p.cfg.pauseHeartbeat {
+		if p.cfg.frozen {
 			continue
 		}
 		ids, err := p.store.ReapExpired(ctx, 100)

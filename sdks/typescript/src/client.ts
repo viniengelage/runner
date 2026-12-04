@@ -152,7 +152,7 @@ export class Client<Q extends QueueMap = QueueMap> {
 
   /**
    * Make the schedules whose key starts with `prefix` exactly `wanted`:
-   * upsert each one, delete the rest. Lastro's syncRoutines in one call:
+   * upsert each one, delete the rest. Keys outside the prefix are untouched.
    *
    *   await runner.syncSchedules('routine:', routines.map((r) => [`routine:${r.id}`, {...}]))
    */

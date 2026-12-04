@@ -34,7 +34,7 @@ func optionsOf(s schedule.Spec) queue.Options {
 	return queue.Options{MaxAttempts: s.MaxAttempts, RetryDelayMS: s.RetryDelayMS, TimeoutMS: s.TimeoutMS}
 }
 
-// validateOptions mirrors the CHECK constraints in migrations/0006, so a bad
+// validateOptions mirrors the CHECK constraints of the jobs table, so a bad
 // value is a 400 with a clear message instead of a database error.
 func validateOptions(o queue.Options) string {
 	switch {

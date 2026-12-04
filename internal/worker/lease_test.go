@@ -70,7 +70,7 @@ func TestZombieResultIsDiscarded(t *testing.T) {
 	zombieDone := make(chan struct{})
 
 	frozen := leaseCfg()
-	frozen.pauseHeartbeat = true
+	frozen.frozen = true
 	frozen.Concurrency = 1
 	e.start(t, HandlerFunc(func(ctx context.Context, job queue.Job) error {
 		calls.Add(1)

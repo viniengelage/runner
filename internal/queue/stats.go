@@ -123,7 +123,7 @@ func (s *Store) Overview(ctx context.Context) (Overview, error) {
 func (s *Store) Recent(ctx context.Context, state string, limit int) ([]JobRow, error) {
 	// ORDER BY id works as "newest first" because ids are UUID v7.
 	rows, err := s.pool.Query(ctx, `
-		SELECT `+claimedColumns+`, p.slug AS project_slug
+		SELECT `+qualifiedColumns+`, p.slug AS project_slug
 		FROM jobs j JOIN projects p ON p.id = j.project_id
 		WHERE $1 = '' OR j.state = $1
 		ORDER BY j.id DESC
@@ -140,7 +140,7 @@ func (s *Store) GetAny(ctx context.Context, id string) (JobRow, error) {
 		return JobRow{}, ErrNotFound
 	}
 	rows, err := s.pool.Query(ctx, `
-		SELECT `+claimedColumns+`, p.slug AS project_slug
+		SELECT `+qualifiedColumns+`, p.slug AS project_slug
 		FROM jobs j JOIN projects p ON p.id = j.project_id
 		WHERE j.id = $1`, uuid)
 	if err != nil {

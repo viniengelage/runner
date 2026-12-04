@@ -23,8 +23,8 @@ import (
 //  2. The job's idempotency key, schedule:<id>:<due unix time>. Even if (1)
 //     failed somehow, a second job for the same due time cannot exist.
 //
-// TestSchedulerFiresOnce shows each defense alone is enough, and neither
-// together (the naive scheduler) is not.
+// TestSchedulerFiresOnce shows that either defense alone is enough, and that
+// without both, three instances fire three jobs.
 type Scheduler struct {
 	pool     *pgxpool.Pool
 	logger   *slog.Logger
@@ -57,8 +57,7 @@ func (s *Scheduler) Run(ctx context.Context) error {
 	}
 }
 
-// Tick fires every schedule that is due, once. It returns how many jobs it
-// enqueued.
+// Tick fires every due schedule once and returns how many jobs it enqueued.
 func (s *Scheduler) Tick(ctx context.Context) (int, error) {
 	fired := 0
 	err := pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
