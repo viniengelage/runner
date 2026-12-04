@@ -128,7 +128,9 @@ Implementações de referência: `internal/protocol` (Go) e `scripts/receiver.ts
 
 O runner **não consegue garantir** que o job rodou uma vez só. O caso clássico: o app terminou o trabalho, mas a resposta não chegou (timeout, conexão caiu). O runner registra uma falha retentável e **manda de novo**.
 
-Por isso: **o app deve tratar `id` como chave de idempotência**. Antes de efeitos colaterais irreversíveis (enviar e-mail, cobrar, emitir nota), confira se aquele `id` já foi processado.
+O mesmo vale quando uma instância do runner morre ou congela no meio de um job: outra instância o reenvia depois do lease (30 s), e as duas entregas podem estar **rodando ao mesmo tempo** no app.
+
+Por isso: **o app deve tratar `id` como chave de idempotência**, com uma garantia do banco (`UNIQUE`, lock), não só um `SELECT` antes de agir, que não protege contra duas entregas simultâneas. Antes de efeitos colaterais irreversíveis (enviar e-mail, cobrar, emitir nota), confira se aquele `id` já foi processado.
 
 Outras regras para o app:
 

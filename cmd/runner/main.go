@@ -84,6 +84,7 @@ func serve(ctx context.Context, cfg config.Config, logger *slog.Logger) error {
 		Concurrency:     cfg.WorkerConcurrency,
 		PollInterval:    cfg.PollInterval,
 		ShutdownTimeout: cfg.ShutdownTimeout,
+		LeaseDuration:   cfg.LeaseDuration,
 	}, logger)
 	handler := httpapi.NewHandler(httpapi.Deps{
 		Pool:        pool,

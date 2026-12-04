@@ -39,6 +39,7 @@ curl -X POST localhost:8080/v1/jobs/<id>/retry  -H "Authorization: Bearer $KEY" 
 
 scripts/demo.sh 200        # enfileira 200 jobs variados (alguns falham)
 scripts/lab-retry.sh       # cenários de retry contra um app de verdade (IDEMPOTENT=1 para comparar)
+scripts/lab-crash.sh kill  # uma instância morre no meio dos jobs; outra recupera (ou: pause)
 ```
 
 O runner entrega cada job com um `POST` assinado no endpoint do projeto: veja o [protocolo](docs/protocol.md). O endpoint especial `simulate://` usa um handler falso que lê `sleep_ms`, `fail` e `panic` do payload (é o que o painel e o `demo.sh` usam).
@@ -54,3 +55,4 @@ O runner entrega cada job com um `POST` assinado no endpoint do projeto: veja o 
 | `RUNNER_POLL_INTERVAL` | `500ms` | Intervalo de busca quando a fila está vazia |
 | `RUNNER_SHUTDOWN_TIMEOUT` | `30s` | Quanto esperar pelos jobs em andamento ao desligar |
 | `RUNNER_DISPATCH_TIMEOUT` | `30s` | Quanto esperar pela resposta do app em cada job |
+| `RUNNER_LEASE_DURATION` | `30s` | Por quanto tempo um job é do worker sem heartbeat. Se a instância morrer, os jobs dela voltam para a fila depois disso. |

@@ -17,6 +17,7 @@ type Config struct {
 	PollInterval      time.Duration
 	ShutdownTimeout   time.Duration
 	DispatchTimeout   time.Duration
+	LeaseDuration     time.Duration
 }
 
 var schemaName = regexp.MustCompile(`^[a-z_][a-z0-9_]{0,62}$`)
@@ -32,12 +33,16 @@ func Load() (Config, error) {
 	c.PollInterval, errs = durationEnv("RUNNER_POLL_INTERVAL", 500*time.Millisecond, errs)
 	c.ShutdownTimeout, errs = durationEnv("RUNNER_SHUTDOWN_TIMEOUT", 30*time.Second, errs)
 	c.DispatchTimeout, errs = durationEnv("RUNNER_DISPATCH_TIMEOUT", 30*time.Second, errs)
+	c.LeaseDuration, errs = durationEnv("RUNNER_LEASE_DURATION", 30*time.Second, errs)
 
 	if c.DatabaseURL == "" {
 		errs = append(errs, errors.New("DATABASE_URL is required"))
 	}
 	if !schemaName.MatchString(c.Schema) {
 		errs = append(errs, fmt.Errorf("RUNNER_SCHEMA %q must be a lowercase Postgres identifier", c.Schema))
+	}
+	if c.LeaseDuration < time.Second {
+		errs = append(errs, errors.New("RUNNER_LEASE_DURATION must be at least 1s"))
 	}
 	if c.WorkerConcurrency < 1 {
 		errs = append(errs, errors.New("RUNNER_WORKER_CONCURRENCY must be at least 1"))

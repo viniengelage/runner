@@ -8,6 +8,8 @@ set -euo pipefail
 cd "$(dirname "$0")/.."
 
 export DATABASE_URL="${DATABASE_URL:-postgres://runner:runner@localhost:5434/runner?sslmode=disable}"
+# show timestamps from psql in local time
+export PGTZ="${TZ:-$(readlink /etc/localtime 2>/dev/null | sed 's#.*/zoneinfo/##')}"
 LOGS=$(mktemp -d)
 for port in 8099 3999; do
   if lsof -iTCP:$port -sTCP:LISTEN >/dev/null 2>&1; then
@@ -25,7 +27,7 @@ RUNNER_SIGNING_SECRET=$SECRET PORT=3999 IDEMPOTENT="${IDEMPOTENT:-0}" bun script
 APP=$!
 RUNNER_HTTP_ADDR=:8099 RUNNER_DISPATCH_TIMEOUT=1s bin/runner serve >"$LOGS/runner.log" 2>&1 &
 RUNNER=$!
-trap 'kill $APP $RUNNER 2>/dev/null; wait 2>/dev/null' EXIT
+trap 'kill $APP $RUNNER 2>/dev/null; wait 2>/dev/null; true' EXIT
 sleep 2
 
 enqueue() {

@@ -23,6 +23,7 @@ type Job struct {
 	MaxAttempts  int             `db:"max_attempts" json:"max_attempts"`
 	RetryDelayMS int             `db:"retry_delay_ms" json:"retry_delay_ms"`
 	TimeoutMS    *int            `db:"timeout_ms" json:"timeout_ms"`
+	LeaseUntil   *time.Time      `db:"lease_until" json:"lease_until"`
 	RunAt        time.Time       `db:"run_at" json:"run_at"`
 	CreatedAt    time.Time       `db:"created_at" json:"created_at"`
 	StartedAt    *time.Time      `db:"started_at" json:"started_at"`
@@ -56,10 +57,10 @@ type Options struct {
 	TimeoutMS    *int `json:"timeout_ms"`
 }
 
-const columns = `id, project_id, queue, payload, state, attempts, last_error, worker, max_attempts, retry_delay_ms, timeout_ms, run_at, created_at, started_at, finished_at`
+const columns = `id, project_id, queue, payload, state, attempts, last_error, worker, max_attempts, retry_delay_ms, timeout_ms, lease_until, run_at, created_at, started_at, finished_at`
 
 // Same columns, qualified, for queries that join or alias jobs as j.
-const claimedColumns = `j.id, j.project_id, j.queue, j.payload, j.state, j.attempts, j.last_error, j.worker, j.max_attempts, j.retry_delay_ms, j.timeout_ms, j.run_at, j.created_at, j.started_at, j.finished_at`
+const claimedColumns = `j.id, j.project_id, j.queue, j.payload, j.state, j.attempts, j.last_error, j.worker, j.max_attempts, j.retry_delay_ms, j.timeout_ms, j.lease_until, j.run_at, j.created_at, j.started_at, j.finished_at`
 
 type Store struct {
 	pool *pgxpool.Pool
@@ -127,7 +128,10 @@ func (s *Store) Get(ctx context.Context, projectID, id string) (Job, error) {
 // makes concurrent claimers pass over rows another claimer already holds
 // instead of waiting for them. Together: every job goes to exactly one worker,
 // and workers never block each other (docs/notes/fase-1.md).
-func (s *Store) Claim(ctx context.Context, workerID string, limit int) ([]Job, error) {
+//
+// The job is leased until now() + lease. Without a heartbeat renewing it, the
+// reaper takes it back after that (ReapExpired).
+func (s *Store) Claim(ctx context.Context, workerID string, limit int, lease time.Duration) ([]Job, error) {
 	rows, err := s.pool.Query(ctx, `
 		WITH next AS (
 			SELECT id FROM jobs
@@ -137,11 +141,12 @@ func (s *Store) Claim(ctx context.Context, workerID string, limit int) ([]Job, e
 			FOR UPDATE SKIP LOCKED
 		)
 		UPDATE jobs j
-		SET state = 'running', attempts = j.attempts + 1, worker = $2, started_at = now()
+		SET state = 'running', attempts = j.attempts + 1, worker = $2, started_at = now(),
+		    lease_until = now() + make_interval(secs => $3)
 		FROM next
 		WHERE j.id = next.id
 		RETURNING `+claimedColumns,
-		limit, workerID,
+		limit, workerID, lease.Seconds(),
 	)
 	if err != nil {
 		return nil, err
@@ -149,44 +154,106 @@ func (s *Store) Claim(ctx context.Context, workerID string, limit int) ([]Job, e
 	return pgx.CollectRows(rows, pgx.RowToStructByName[Job])
 }
 
-// Complete, Retry and Fail record the end of an attempt. They only touch a job
-// still running under the same worker: if it was cancelled meanwhile (or, in
-// phase 4, taken over by another worker), nothing changes and applied is false.
+// Complete, Retry and Fail record the end of an attempt.
+//
+// They only touch the job if it is still running the same attempt under the
+// same worker. The attempt number is a fencing token: if this worker stalled,
+// lost its lease and the job was taken back (maybe even re-claimed by this
+// same worker, as a new attempt), the stale attempt's result is dropped and
+// applied is false. Same if the job was cancelled meanwhile.
 //
 // Each one also writes the attempt to job_attempts in the same statement, so
 // the job and its history can never disagree.
-func (s *Store) Complete(ctx context.Context, id, workerID string) (applied bool, err error) {
-	return s.finish(ctx, id, workerID, StateCompleted, nil, 0)
+func (s *Store) Complete(ctx context.Context, job Job, workerID string) (applied bool, err error) {
+	return s.finish(ctx, job, workerID, StateCompleted, nil, 0)
 }
 
 // Retry puts the job back in the queue, to be claimed again after delay.
-func (s *Store) Retry(ctx context.Context, id, workerID, reason string, delay time.Duration) (bool, error) {
-	return s.finish(ctx, id, workerID, StatePending, &reason, delay)
+func (s *Store) Retry(ctx context.Context, job Job, workerID, reason string, delay time.Duration) (bool, error) {
+	return s.finish(ctx, job, workerID, StatePending, &reason, delay)
 }
 
 // Fail ends the job for good: out of attempts, or not worth retrying.
-func (s *Store) Fail(ctx context.Context, id, workerID, reason string) (bool, error) {
-	return s.finish(ctx, id, workerID, StateFailed, &reason, 0)
+func (s *Store) Fail(ctx context.Context, job Job, workerID, reason string) (bool, error) {
+	return s.finish(ctx, job, workerID, StateFailed, &reason, 0)
 }
 
-func (s *Store) finish(ctx context.Context, id, workerID, state string, reason *string, delay time.Duration) (bool, error) {
+func (s *Store) finish(ctx context.Context, job Job, workerID, state string, reason *string, delay time.Duration) (bool, error) {
 	tag, err := s.pool.Exec(ctx, `
 		WITH j AS (
 			UPDATE jobs SET
 				state       = $3,
 				last_error  = $4,
+				lease_until = NULL,
 				run_at      = CASE WHEN $3 = 'pending' THEN now() + make_interval(secs => $5) ELSE run_at END,
 				finished_at = CASE WHEN $3 = 'pending' THEN NULL ELSE now() END
-			WHERE id = $1 AND worker = $2 AND state = 'running'
+			WHERE id = $1 AND worker = $2 AND attempts = $6 AND state = 'running'
 			RETURNING id, attempts, worker, started_at
 		)
 		INSERT INTO job_attempts (job_id, attempt, worker, started_at, finished_at, outcome, error)
 		SELECT id, attempts, worker, started_at, now(),
 		       CASE WHEN $4::text IS NULL THEN 'completed' ELSE 'failed' END, $4
 		FROM j`,
-		id, workerID, state, reason, delay.Seconds(),
+		job.ID, workerID, state, reason, delay.Seconds(), job.Attempts,
 	)
 	return tag.RowsAffected() == 1, err
+}
+
+// Heartbeat renews the lease of jobs this worker is running and returns the
+// ids it still holds. An id missing from the answer was lost: reaped after the
+// lease ran out, or cancelled. The worker should stop working on it.
+func (s *Store) Heartbeat(ctx context.Context, workerID string, ids []string, lease time.Duration) ([]string, error) {
+	rows, err := s.pool.Query(ctx, `
+		UPDATE jobs SET lease_until = now() + make_interval(secs => $3)
+		WHERE worker = $1 AND state = 'running' AND id = ANY($2::uuid[])
+		RETURNING id::text`,
+		workerID, ids, lease.Seconds(),
+	)
+	if err != nil {
+		return nil, err
+	}
+	return pgx.CollectRows(rows, pgx.RowTo[string])
+}
+
+// LostReason is the error recorded for an attempt whose worker disappeared.
+const LostReason = "worker lost: lease expired with no heartbeat"
+
+// ReapExpired takes back running jobs whose lease ran out: their worker died,
+// was killed or froze. Each one counts as a failed attempt and goes back to
+// the queue right away (a dead worker says nothing about the app's health, so
+// no backoff), or to failed if it has no attempts left. A job that keeps
+// killing its worker (out of memory, say) stops after max_attempts.
+//
+// Every runner instance reaps; SKIP LOCKED keeps them from fighting over rows.
+func (s *Store) ReapExpired(ctx context.Context, limit int) ([]string, error) {
+	rows, err := s.pool.Query(ctx, `
+		WITH expired AS (
+			SELECT id FROM jobs
+			WHERE state = 'running' AND lease_until < now()
+			ORDER BY lease_until
+			LIMIT $1
+			FOR UPDATE SKIP LOCKED
+		), j AS (
+			UPDATE jobs SET
+				state       = CASE WHEN jobs.attempts < jobs.max_attempts THEN 'pending' ELSE 'failed' END,
+				last_error  = $2,
+				lease_until = NULL,
+				run_at      = now(),
+				finished_at = CASE WHEN jobs.attempts < jobs.max_attempts THEN NULL ELSE now() END
+			FROM expired
+			WHERE jobs.id = expired.id
+			RETURNING jobs.id, jobs.attempts, jobs.worker, jobs.started_at
+		)
+		INSERT INTO job_attempts (job_id, attempt, worker, started_at, finished_at, outcome, error)
+		SELECT id, attempts, coalesce(worker, '?'), coalesce(started_at, now()), now(), 'failed', $2
+		FROM j
+		RETURNING job_id::text`,
+		limit, LostReason,
+	)
+	if err != nil {
+		return nil, err
+	}
+	return pgx.CollectRows(rows, pgx.RowTo[string])
 }
 
 // Cancel stops a job that has not finished. A pending job will never run; a
@@ -194,7 +261,7 @@ func (s *Store) finish(ctx context.Context, id, workerID, state string, reason *
 // is discarded and it will not be retried.
 func (s *Store) Cancel(ctx context.Context, projectID, id string) (Job, error) {
 	return s.transition(ctx, projectID, id, `
-		UPDATE jobs SET state = 'cancelled', finished_at = now()
+		UPDATE jobs SET state = 'cancelled', finished_at = now(), lease_until = NULL
 		WHERE id = $1 AND project_id = $2 AND state IN ('pending', 'running')`)
 }
 

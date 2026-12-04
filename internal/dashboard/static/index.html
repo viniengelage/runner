@@ -385,6 +385,7 @@ async function refreshDrawer() {
       <dt>fila</dt><dd class="mono">${esc(j.queue)}</dd>
       <dt>worker</dt><dd class="mono">${esc(j.worker ?? '–')}</dd>
       <dt>tentativas</dt><dd>${j.attempts} de ${j.max_attempts}</dd>
+      ${j.state === 'running' && j.lease_until ? `<dt>lease</dt><dd>vence em ${fmtMs(Math.max(0, Date.parse(j.lease_until) - serverNow()))} <span class="hint">(renovado pelo heartbeat)</span></dd>` : ''}
       <dt>criado</dt><dd>${new Date(j.created_at).toLocaleTimeString('pt-BR')} (${ago(j.created_at)})</dd>
     </dl>
     <h2>Ciclo de vida</h2>

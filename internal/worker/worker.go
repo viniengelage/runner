@@ -28,27 +28,53 @@ type Config struct {
 	Concurrency     int
 	PollInterval    time.Duration
 	ShutdownTimeout time.Duration
+	// LeaseDuration is how long a claimed job is ours without a heartbeat. The
+	// heartbeat renews it every third of that, and the reaper checks for
+	// expired leases at the same pace. Default 30s.
+	LeaseDuration time.Duration
+
+	// pauseHeartbeat freezes the heartbeat and the reaper, as if the process
+	// were stopped (GC pause, SIGSTOP, a VM migration) while its jobs keep
+	// going. Tests only.
+	pauseHeartbeat bool
 }
 
 // Pool claims jobs from the queue and runs each in its own goroutine, never
-// more than Concurrency at once.
+// more than Concurrency at once. It also keeps their leases alive (heartbeat)
+// and takes back jobs whose worker vanished (reaper).
 type Pool struct {
 	store   *queue.Store
 	handler Handler
 	cfg     Config
 	id      string
 	logger  *slog.Logger
+
+	// running maps each job in progress to the cancel func of its context, so
+	// the heartbeat can stop work on a job whose lease was lost.
+	mu      sync.Mutex
+	running map[runKey]context.CancelFunc
+}
+
+// runKey includes the attempt: if the reaper takes a job back and this same
+// pool claims it again, the stale run and the new one are different entries.
+type runKey struct {
+	id      string
+	attempt int
 }
 
 func NewPool(store *queue.Store, handler Handler, cfg Config, logger *slog.Logger) *Pool {
 	host, _ := os.Hostname()
 	id := fmt.Sprintf("%s-%d-%s", host, os.Getpid(), rand.Text()[:6])
+	if cfg.LeaseDuration <= 0 {
+		cfg.LeaseDuration = 30 * time.Second
+	}
 	return &Pool{
 		store:   store,
 		handler: handler,
 		cfg:     cfg,
 		id:      id,
 		logger:  logger.With("worker", id),
+		running: map[runKey]context.CancelFunc{},
 	}
 }
 
@@ -68,13 +94,24 @@ func (p *Pool) Run(ctx context.Context) error {
 	freed := make(chan struct{}, 1)
 	var wg sync.WaitGroup
 
-	p.logger.Info("worker started", "concurrency", p.cfg.Concurrency)
+	// The heartbeat must outlive ctx: during shutdown, running jobs still need
+	// their leases renewed. The reaper stops with ctx, like fetching.
+	bgCtx, stopBackground := context.WithCancel(context.WithoutCancel(ctx))
+	var bg sync.WaitGroup
+	defer func() {
+		stopBackground()
+		bg.Wait()
+	}()
+	bg.Go(func() { p.heartbeatLoop(bgCtx) })
+	bg.Go(func() { p.reapLoop(ctx) })
+
+	p.logger.Info("worker started", "concurrency", p.cfg.Concurrency, "lease", p.cfg.LeaseDuration)
 
 loop:
 	for {
 		free := cap(slots) - len(slots)
 		if free > 0 {
-			jobs, err := p.store.Claim(ctx, p.id, free)
+			jobs, err := p.store.Claim(ctx, p.id, free, p.cfg.LeaseDuration)
 			if err != nil && ctx.Err() == nil {
 				p.logger.Error("claim failed", "err", err)
 			}
@@ -116,9 +153,9 @@ loop:
 	case <-done:
 		p.logger.Info("worker stopped")
 	case <-time.After(p.cfg.ShutdownTimeout):
-		// These jobs stay 'running' in the database with nobody working on them.
-		// Phase 4 (leases + reaper) is what recovers them.
-		p.logger.Warn("shutdown timeout: abandoning running jobs", "running", len(slots))
+		// These jobs stay 'running' with nobody working on them. Once their lease
+		// expires, the reaper of any other instance gives them back to the queue.
+		p.logger.Warn("shutdown timeout: abandoning running jobs, the reaper will recover them", "running", len(slots))
 		cancelJobs()
 	}
 	return nil
@@ -128,39 +165,61 @@ func (p *Pool) execute(ctx context.Context, job queue.Job) {
 	log := p.logger.With("job", job.ID, "queue", job.Queue, "attempt", job.Attempts)
 	start := time.Now()
 
+	ctx, cancel := context.WithCancel(ctx)
+	defer cancel()
+	key := runKey{job.ID, job.Attempts}
+	p.mu.Lock()
+	p.running[key] = cancel
+	p.mu.Unlock()
+	defer func() {
+		p.mu.Lock()
+		delete(p.running, key)
+		p.mu.Unlock()
+	}()
+
 	err := p.safeHandle(ctx, job)
 
 	// The result must be recorded even if a shutdown started meanwhile.
 	writeCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
 	defer cancel()
 
+	// Decide, write, and only then log: a result that turns out to be stale
+	// (lease lost, cancelled) must not show up as "job completed".
 	var applied bool
 	var writeErr error
+	var report func()
+	took := time.Since(start)
 	switch {
 	case err == nil:
-		log.Info("job completed", "took", time.Since(start))
-		applied, writeErr = p.store.Complete(writeCtx, job.ID, p.id)
+		applied, writeErr = p.store.Complete(writeCtx, job, p.id)
+		report = func() { log.Info("job completed", "took", took) }
 
 	case job.Attempts < job.MaxAttempts && retryable(err):
 		delay := retryDelay(err, time.Duration(job.RetryDelayMS)*time.Millisecond, job.Attempts)
-		log.Warn("job failed, will retry", "err", err, "took", time.Since(start),
-			"retry_in", delay.Round(time.Millisecond), "max_attempts", job.MaxAttempts)
-		applied, writeErr = p.store.Retry(writeCtx, job.ID, p.id, err.Error(), delay)
+		applied, writeErr = p.store.Retry(writeCtx, job, p.id, err.Error(), delay)
+		report = func() {
+			log.Warn("job failed, will retry", "err", err, "took", took,
+				"retry_in", delay.Round(time.Millisecond), "max_attempts", job.MaxAttempts)
+		}
 
 	default:
 		reason := "out of attempts"
 		if !retryable(err) {
 			reason = "not retryable"
 		}
-		log.Error("job failed for good", "err", err, "took", time.Since(start), "why", reason)
-		applied, writeErr = p.store.Fail(writeCtx, job.ID, p.id, err.Error())
+		applied, writeErr = p.store.Fail(writeCtx, job, p.id, err.Error())
+		report = func() { log.Error("job failed for good", "err", err, "took", took, "why", reason) }
 	}
 
-	if writeErr != nil {
-		log.Error("record result", "err", writeErr)
-	} else if !applied {
-		// Someone changed the job while it ran: today only a cancel does that.
-		log.Warn("job changed while running (cancelled?): result discarded")
+	switch {
+	case writeErr != nil:
+		log.Error("record result", "err", writeErr, "handler_err", err)
+	case !applied:
+		// The job is no longer this attempt's: it was cancelled, or the lease ran
+		// out and the reaper took it back (and maybe another worker ran it).
+		log.Warn("job no longer ours (cancelled or lease lost): result discarded", "took", took, "handler_err", err)
+	default:
+		report()
 	}
 }
 
@@ -174,4 +233,81 @@ func (p *Pool) safeHandle(ctx context.Context, job queue.Job) (err error) {
 		}
 	}()
 	return p.handler.Handle(ctx, job)
+}
+
+// heartbeatLoop renews the leases of running jobs. If the database says a job
+// is no longer ours, its context is cancelled: someone else may be running it
+// now, and the sooner we stop, the less work is done twice.
+func (p *Pool) heartbeatLoop(ctx context.Context) {
+	t := time.NewTicker(p.cfg.LeaseDuration / 3)
+	defer t.Stop()
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case <-t.C:
+		}
+		if p.cfg.pauseHeartbeat {
+			continue
+		}
+
+		p.mu.Lock()
+		ids := make([]string, 0, len(p.running))
+		for k := range p.running {
+			ids = append(ids, k.id)
+		}
+		p.mu.Unlock()
+		if len(ids) == 0 {
+			continue
+		}
+
+		held, err := p.store.Heartbeat(ctx, p.id, ids, p.cfg.LeaseDuration)
+		if err != nil {
+			// Not fatal: the lease has two more beats of slack. If the database
+			// stays away longer than that, the jobs get reaped, as they should.
+			p.logger.Error("heartbeat failed", "err", err, "jobs", len(ids))
+			continue
+		}
+		still := make(map[string]bool, len(held))
+		for _, id := range held {
+			still[id] = true
+		}
+		asked := make(map[string]bool, len(ids))
+		for _, id := range ids {
+			asked[id] = true
+		}
+		p.mu.Lock()
+		for k, cancel := range p.running {
+			// Only judge jobs we asked about: one claimed after the snapshot
+			// above was not in the query, so its absence means nothing.
+			if asked[k.id] && !still[k.id] {
+				p.logger.Warn("lease lost, stopping job", "job", k.id, "attempt", k.attempt)
+				cancel()
+			}
+		}
+		p.mu.Unlock()
+	}
+}
+
+// reapLoop gives back to the queue the jobs of workers that vanished.
+func (p *Pool) reapLoop(ctx context.Context) {
+	t := time.NewTicker(p.cfg.LeaseDuration / 3)
+	defer t.Stop()
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case <-t.C:
+		}
+		if p.cfg.pauseHeartbeat {
+			continue
+		}
+		ids, err := p.store.ReapExpired(ctx, 100)
+		if err != nil && ctx.Err() == nil {
+			p.logger.Error("reap failed", "err", err)
+		}
+		if len(ids) > 0 {
+			p.logger.Warn("reaped jobs with expired leases", "count", len(ids), "jobs", ids)
+		}
+	}
 }
