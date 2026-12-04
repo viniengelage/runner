@@ -46,7 +46,7 @@ export function createHandler<Q extends QueueMap>(handlers: Handlers<Q>, opts: H
   return async function handle(req: Request): Promise<Response> {
     if (req.method !== 'POST') return text(405, 'method not allowed');
     const raw = await req.text();
-    const check = verify(opts.signingSecret, req.headers.get(SIGNATURE_HEADER), raw, { toleranceS: opts.toleranceS });
+    const check = await verify(opts.signingSecret, req.headers.get(SIGNATURE_HEADER), raw, { toleranceS: opts.toleranceS });
     if (!check.ok) return text(401, `invalid signature: ${check.reason}`);
 
     let env: Envelope;
