@@ -9,11 +9,13 @@ import (
 
 	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/viniengelage/runner/internal/queue"
+	"github.com/viniengelage/runner/internal/schedule"
 )
 
 type Deps struct {
 	Pool        *pgxpool.Pool
 	Store       *queue.Store
+	Schedules   *schedule.Store
 	Logger      *slog.Logger
 	DatabaseURL string
 	WorkerID    string
@@ -30,6 +32,13 @@ func NewHandler(d Deps) http.Handler {
 	mux.Handle("GET /v1/jobs/{id}", auth(getJob(d.Store, d.Logger)))
 	mux.Handle("POST /v1/jobs/{id}/cancel", auth(transitionJob(d.Store.Cancel, d.Logger)))
 	mux.Handle("POST /v1/jobs/{id}/retry", auth(transitionJob(d.Store.Requeue, d.Logger)))
+
+	if d.Schedules != nil {
+		mux.Handle("GET /v1/schedules", auth(listSchedules(d.Schedules, d.Logger)))
+		mux.Handle("GET /v1/schedules/{key}", auth(getSchedule(d.Schedules, d.Logger)))
+		mux.Handle("PUT /v1/schedules/{key}", auth(putSchedule(d.Schedules, d.Logger)))
+		mux.Handle("DELETE /v1/schedules/{key}", auth(deleteSchedule(d.Schedules, d.Logger)))
+	}
 
 	registerManage(mux, d)
 	if d.Dashboard != nil {

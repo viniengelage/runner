@@ -75,8 +75,24 @@ Em `POST /v1/jobs`, ao lado de `queue` e `payload`:
 | `retry_delay_ms` | `1000` | Base do backoff (0–3600000). `0` retenta imediatamente. |
 | `timeout_ms` | `RUNNER_DISPATCH_TIMEOUT` | Quanto esperar a resposta em cada tentativa (100–900000). |
 | `idempotency_key` | — | Até 255 caracteres. Repetir o pedido com a mesma chave devolve o job original (`200`, header `Idempotent-Replayed: true`) em vez de criar outro. Mesma chave com fila ou payload diferente: `409`. Também aceito no header `Idempotency-Key`. |
+| `run_at` | agora | RFC 3339. O job não roda antes disso (até 1 ano à frente; no passado = já). |
+| `delay_ms` | — | Atalho para `run_at = agora + delay`. Não junto com `run_at`. |
 
 Equivalência com o pg-boss: `retryLimit: 3` → `max_attempts: 4`; `retryDelay: 5` → `retry_delay_ms: 5000`; `expireInSeconds: 600` → `timeout_ms: 600000`. O backoff é sempre exponencial.
+
+## Schedules (cron)
+
+```http
+PUT /v1/schedules/{key}
+{"queue": "reminders", "cron": "0 8 * * 1-5", "timezone": "America/Sao_Paulo", "payload": {...},
+ "max_attempts": 3, "retry_delay_ms": 1000, "timeout_ms": 30000}
+```
+
+- Cria (`201`) ou substitui (`200`) o schedule da chave. Repetir com a mesma definição não muda nada nem adia o próximo disparo.
+- `cron`: 5 campos (minuto hora dia mês dia-da-semana) ou `@hourly`, `@daily`... `timezone`: nome IANA, padrão `UTC`.
+- Cada disparo é um job comum na fila indicada, com o payload do schedule. Disparos perdidos com o runner fora do ar viram **um** job, não vários.
+- `GET /v1/schedules`, `GET /v1/schedules/{key}`, `DELETE /v1/schedules/{key}` (`204`; jobs já criados continuam).
+- Chave: 1–255 caracteres entre letras, dígitos, `.`, `_`, `:` e `-`.
 
 ## Estados
 

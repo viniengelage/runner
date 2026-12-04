@@ -7,8 +7,10 @@ import (
 	"log/slog"
 	"net/http"
 	"regexp"
+	"time"
 
 	"github.com/viniengelage/runner/internal/queue"
+	"github.com/viniengelage/runner/internal/schedule"
 )
 
 const maxBodyBytes = 1 << 20
@@ -18,7 +20,18 @@ var queuePattern = regexp.MustCompile(`^[a-z0-9][a-z0-9._-]{0,63}$`)
 type enqueueRequest struct {
 	Queue   string          `json:"queue"`
 	Payload json.RawMessage `json:"payload"`
+	// DelayMS is a shortcut for run_at = now + delay.
+	DelayMS *int64 `json:"delay_ms"`
 	queue.Options
+}
+
+const maxDelay = 365 * 24 * time.Hour
+
+func nowUTC() time.Time { return time.Now().UTC() }
+
+// optionsOf lets schedules share the job option checks.
+func optionsOf(s schedule.Spec) queue.Options {
+	return queue.Options{MaxAttempts: s.MaxAttempts, RetryDelayMS: s.RetryDelayMS, TimeoutMS: s.TimeoutMS}
 }
 
 // validateOptions mirrors the CHECK constraints in migrations/0006, so a bad
@@ -72,6 +85,23 @@ func enqueueJob(store *queue.Store, logger *slog.Logger) http.HandlerFunc {
 			writeError(w, http.StatusBadRequest, "invalid_options", msg)
 			return
 		}
+		switch {
+		case req.DelayMS != nil && req.RunAt != nil:
+			writeError(w, http.StatusBadRequest, "invalid_options", "send run_at or delay_ms, not both")
+			return
+		case req.DelayMS != nil:
+			if *req.DelayMS < 0 || time.Duration(*req.DelayMS)*time.Millisecond > maxDelay {
+				writeError(w, http.StatusBadRequest, "invalid_options", "delay_ms must be between 0 and one year")
+				return
+			}
+			at := nowUTC().Add(time.Duration(*req.DelayMS) * time.Millisecond)
+			req.RunAt = &at
+		case req.RunAt != nil && req.RunAt.After(nowUTC().Add(maxDelay)):
+			writeError(w, http.StatusBadRequest, "invalid_options", "run_at must be within one year")
+			return
+		}
+		// A run_at in the past is fine: the job is simply due right away.
+		req.ScheduleID = nil
 
 		job, created, err := store.Enqueue(r.Context(), projectID(r), req.Queue, req.Payload, req.Options)
 		switch {

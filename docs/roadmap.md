@@ -10,7 +10,7 @@ Cada fase entrega algo que funciona e tem um tema de estudo. Em toda fase há um
 | 3 | Retry com backoff e jitter, dead letter, cancelamento | Entrega at-least-once | ✅ |
 | 4 | Leases, heartbeat e reaper | Worker que morre no meio do job | ✅ |
 | 5 | Idempotency keys e deduplicação | Por que exactly-once é ilusão | ✅ (só a chave no enfileiramento) |
-| 6 | Jobs atrasados, cron, eleição de líder | Agendamento distribuído sem disparo duplicado | |
+| 6 | Jobs atrasados, cron (sem líder: trava por linha + chave) | Agendamento distribuído sem disparo duplicado | ✅ |
 | 7 | Concorrência por fila e por chave, rate limit, fairness entre projetos | Semáforos, starvation | |
 | 8 | SDK TypeScript (`sdks/typescript`) e app de exemplo | Design de SDK, tipos ponta a ponta | |
 | 9 | Dashboard: projetos, filas, runs, payloads, retry manual | API de gestão, SPA embutida no binário | |

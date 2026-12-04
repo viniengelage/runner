@@ -1,16 +1,19 @@
 package httpapi
 
 import (
+	"encoding/json"
 	"io"
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/viniengelage/runner/internal/db/dbtest"
 	"github.com/viniengelage/runner/internal/projects"
 	"github.com/viniengelage/runner/internal/queue"
+	"github.com/viniengelage/runner/internal/schedule"
 )
 
 func TestEnqueueIdempotencyOverHTTP(t *testing.T) {
@@ -55,5 +58,81 @@ func TestEnqueueIdempotencyOverHTTP(t *testing.T) {
 			t.Errorf("%s: status %d replayed=%q, want %d replayed=%v",
 				c.name, resp.StatusCode, resp.Header.Get("Idempotent-Replayed"), c.status, c.replay)
 		}
+	}
+}
+
+func newTestServer(t *testing.T) (*httptest.Server, string) {
+	pool := dbtest.NewSchema(t)
+	_, key, _ := projects.Create(t.Context(), pool, "app", "", "")
+	srv := httptest.NewServer(NewHandler(Deps{
+		Pool: pool, Store: queue.NewStore(pool), Schedules: schedule.NewStore(pool),
+		Logger: slog.New(slog.NewTextHandler(io.Discard, nil)),
+	}))
+	t.Cleanup(srv.Close)
+	return srv, key
+}
+
+func call(t *testing.T, srv *httptest.Server, key, method, path, body string) (int, map[string]any) {
+	t.Helper()
+	req, _ := http.NewRequest(method, srv.URL+path, strings.NewReader(body))
+	req.Header.Set("Authorization", "Bearer "+key)
+	resp, err := http.DefaultClient.Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer resp.Body.Close()
+	var out map[string]any
+	json.NewDecoder(resp.Body).Decode(&out)
+	return resp.StatusCode, out
+}
+
+func TestDelayedJobs(t *testing.T) {
+	srv, key := newTestServer(t)
+	status, job := call(t, srv, key, "POST", "/v1/jobs", `{"payload":{},"delay_ms":60000}`)
+	runAt, _ := time.Parse(time.RFC3339Nano, job["run_at"].(string))
+	if status != 201 || time.Until(runAt) < 59*time.Second {
+		t.Fatalf("delay_ms: status %d run_at %s", status, runAt)
+	}
+	for body, want := range map[string]int{
+		`{"payload":{},"run_at":"2030-01-01T00:00:00Z"}`:              400, // more than a year away
+		`{"payload":{},"run_at":"2020-01-01T00:00:00Z"}`:              201, // in the past: due now
+		`{"payload":{},"delay_ms":1,"run_at":"2026-12-04T00:00:00Z"}`: 400,
+		`{"payload":{},"delay_ms":-5}`:                                400,
+	} {
+		if status, _ := call(t, srv, key, "POST", "/v1/jobs", body); status != want {
+			t.Errorf("%s: status %d, want %d", body, status, want)
+		}
+	}
+}
+
+func TestScheduleAPI(t *testing.T) {
+	srv, key := newTestServer(t)
+	spec := `{"queue":"routines","cron":"0 8 * * 1-5","timezone":"America/Sao_Paulo","payload":{"routine":1}}`
+
+	if status, sc := call(t, srv, key, "PUT", "/v1/schedules/routine:1", spec); status != 201 || sc["next_run_at"] == nil {
+		t.Fatalf("create: %d %v", status, sc)
+	}
+	if status, _ := call(t, srv, key, "PUT", "/v1/schedules/routine:1", spec); status != 200 {
+		t.Fatalf("repeat: %d, want 200", status)
+	}
+	if status, sc := call(t, srv, key, "GET", "/v1/schedules/routine:1", ""); status != 200 || sc["cron"] != "0 8 * * 1-5" {
+		t.Fatalf("get: %d %v", status, sc)
+	}
+	for body, code := range map[string]string{
+		`{"cron":"every day"}`:                      "invalid_cron",
+		`{"cron":"0 8 * * *","timezone":"Nowhere"}`: "invalid_cron",
+		`{"payload":{}}`:                            "invalid_cron",
+		`{"cron":"0 8 * * *","max_attempts":0}`:     "invalid_options",
+	} {
+		status, out := call(t, srv, key, "PUT", "/v1/schedules/x", body)
+		if status != 400 || out["error"].(map[string]any)["code"] != code {
+			t.Errorf("%s: %d %v, want 400 %s", body, status, out, code)
+		}
+	}
+	if status, _ := call(t, srv, key, "DELETE", "/v1/schedules/routine:1", ""); status != 204 {
+		t.Fatalf("delete: %d", status)
+	}
+	if status, _ := call(t, srv, key, "DELETE", "/v1/schedules/routine:1", ""); status != 404 {
+		t.Fatalf("delete again: %d, want 404", status)
 	}
 }

@@ -8,6 +8,9 @@ import (
 	"os/signal"
 	"strings"
 	"syscall"
+	// Embeds the timezone database, so schedules with a timezone work even in
+	// a minimal container image with no /usr/share/zoneinfo.
+	_ "time/tzdata"
 
 	"golang.org/x/sync/errgroup"
 
@@ -18,6 +21,7 @@ import (
 	"github.com/viniengelage/runner/internal/httpapi"
 	"github.com/viniengelage/runner/internal/projects"
 	"github.com/viniengelage/runner/internal/queue"
+	"github.com/viniengelage/runner/internal/schedule"
 	"github.com/viniengelage/runner/internal/worker"
 )
 
@@ -43,7 +47,11 @@ func main() {
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
 
-	logger := slog.New(slog.NewTextHandler(os.Stdout, nil))
+	// Logs go to stderr, data to stdout: `KEY=$(runner project create ...)`
+	// must capture only the key. With logs on stdout, the first run after a
+	// new migration captured "migration applied" lines too, and the broken
+	// Authorization header made every request a 400 (docs/notes/fase-6.md).
+	logger := slog.New(slog.NewTextHandler(os.Stderr, nil))
 
 	if err := run(ctx, os.Args[1:], logger); err != nil {
 		logger.Error("runner stopped", "err", err)
@@ -89,6 +97,7 @@ func serve(ctx context.Context, cfg config.Config, logger *slog.Logger) error {
 	handler := httpapi.NewHandler(httpapi.Deps{
 		Pool:        pool,
 		Store:       store,
+		Schedules:   schedule.NewStore(pool),
 		Logger:      logger,
 		DatabaseURL: cfg.DatabaseURL,
 		WorkerID:    workers.ID(),
@@ -96,11 +105,12 @@ func serve(ctx context.Context, cfg config.Config, logger *slog.Logger) error {
 		Dashboard:   dashboard.Handler(),
 	})
 
-	// errgroup runs both components and ties their fates: if one fails (say,
+	// errgroup runs the components and ties their fates: if one fails (say,
 	// the port is taken), gctx is cancelled and the other shuts down too.
 	g, gctx := errgroup.WithContext(ctx)
 	g.Go(func() error { return httpapi.Serve(gctx, cfg.HTTPAddr, handler, logger) })
 	g.Go(func() error { return workers.Run(gctx) })
+	g.Go(func() error { return schedule.NewScheduler(pool, logger).Run(gctx) })
 	return g.Wait()
 }
 
