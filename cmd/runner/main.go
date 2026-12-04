@@ -1,0 +1,184 @@
+package main
+
+import (
+	"context"
+	"fmt"
+	"log/slog"
+	"os"
+	"os/signal"
+	"strings"
+	"syscall"
+
+	"golang.org/x/sync/errgroup"
+
+	"github.com/viniengelage/runner/internal/config"
+	"github.com/viniengelage/runner/internal/dashboard"
+	"github.com/viniengelage/runner/internal/db"
+	"github.com/viniengelage/runner/internal/dispatch"
+	"github.com/viniengelage/runner/internal/httpapi"
+	"github.com/viniengelage/runner/internal/projects"
+	"github.com/viniengelage/runner/internal/queue"
+	"github.com/viniengelage/runner/internal/worker"
+)
+
+const usage = `usage: runner <command>
+
+commands:
+  serve                        apply migrations, start the HTTP API and the workers
+  migrate                      apply pending database migrations and exit
+  project create <slug> [name] [--endpoint URL]
+                               create a project and print its API key
+  project endpoint <slug> <url> set where the project's jobs are POSTed
+                               (an http(s) URL, simulate:// or "" to unset)
+  project secret <slug>        print the secret the app uses to verify requests`
+
+func main() {
+	if len(os.Args) < 2 {
+		fmt.Fprintln(os.Stderr, usage)
+		os.Exit(2)
+	}
+
+	// ctx is cancelled on Ctrl+C or SIGTERM (docker stop): every long-running
+	// piece receives it and is expected to finish what it is doing and return.
+	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	defer stop()
+
+	logger := slog.New(slog.NewTextHandler(os.Stdout, nil))
+
+	if err := run(ctx, os.Args[1:], logger); err != nil {
+		logger.Error("runner stopped", "err", err)
+		os.Exit(1)
+	}
+}
+
+func run(ctx context.Context, args []string, logger *slog.Logger) error {
+	cfg, err := config.Load()
+	if err != nil {
+		return err
+	}
+
+	switch args[0] {
+	case "migrate":
+		return db.Migrate(ctx, cfg.DatabaseURL, cfg.Schema, logger)
+	case "serve":
+		return serve(ctx, cfg, logger)
+	case "project":
+		return project(ctx, cfg, args[1:], logger)
+	default:
+		return fmt.Errorf("unknown command %q\n\n%s", args[0], usage)
+	}
+}
+
+func serve(ctx context.Context, cfg config.Config, logger *slog.Logger) error {
+	if err := db.Migrate(ctx, cfg.DatabaseURL, cfg.Schema, logger); err != nil {
+		return err
+	}
+	pool, err := db.Connect(ctx, cfg.DatabaseURL, cfg.Schema)
+	if err != nil {
+		return err
+	}
+	defer pool.Close()
+
+	store := queue.NewStore(pool)
+	workers := worker.NewPool(store, dispatch.New(pool, cfg.DispatchTimeout), worker.Config{
+		Concurrency:     cfg.WorkerConcurrency,
+		PollInterval:    cfg.PollInterval,
+		ShutdownTimeout: cfg.ShutdownTimeout,
+	}, logger)
+	handler := httpapi.NewHandler(httpapi.Deps{
+		Pool:        pool,
+		Store:       store,
+		Logger:      logger,
+		DatabaseURL: cfg.DatabaseURL,
+		WorkerID:    workers.ID(),
+		Concurrency: cfg.WorkerConcurrency,
+		Dashboard:   dashboard.Handler(),
+	})
+
+	// errgroup runs both components and ties their fates: if one fails (say,
+	// the port is taken), gctx is cancelled and the other shuts down too.
+	g, gctx := errgroup.WithContext(ctx)
+	g.Go(func() error { return httpapi.Serve(gctx, cfg.HTTPAddr, handler, logger) })
+	g.Go(func() error { return workers.Run(gctx) })
+	return g.Wait()
+}
+
+func project(ctx context.Context, cfg config.Config, args []string, logger *slog.Logger) error {
+	if len(args) == 0 {
+		return fmt.Errorf("usage: runner project create|endpoint|secret ...")
+	}
+	if err := db.Migrate(ctx, cfg.DatabaseURL, cfg.Schema, logger); err != nil {
+		return err
+	}
+	pool, err := db.Connect(ctx, cfg.DatabaseURL, cfg.Schema)
+	if err != nil {
+		return err
+	}
+	defer pool.Close()
+
+	switch cmd, rest := args[0], args[1:]; cmd {
+	case "create":
+		endpoint, rest := takeFlag(rest, "--endpoint")
+		if len(rest) < 1 {
+			return fmt.Errorf("usage: runner project create <slug> [name] [--endpoint URL]")
+		}
+		name := ""
+		if len(rest) > 1 {
+			name = rest[1]
+		}
+		p, key, err := projects.Create(ctx, pool, rest[0], name, endpoint)
+		if err != nil {
+			return err
+		}
+		fmt.Fprintf(os.Stderr, "project %s created (%s)\n", p.Slug, p.ID)
+		if endpoint == "" {
+			fmt.Fprintf(os.Stderr, "no endpoint yet: jobs will fail until `runner project endpoint %s <url>`\n", p.Slug)
+		}
+		fmt.Fprintf(os.Stderr, "signing secret: `runner project secret %s`\nAPI key, shown only once:\n", p.Slug)
+		// Only the key goes to stdout, so scripts can capture it with $(...).
+		fmt.Println(key)
+		return nil
+
+	case "endpoint":
+		if len(rest) != 2 {
+			return fmt.Errorf("usage: runner project endpoint <slug> <url>")
+		}
+		if err := projects.SetEndpoint(ctx, pool, rest[0], rest[1]); err != nil {
+			return err
+		}
+		fmt.Fprintf(os.Stderr, "project %s now delivers to %q\n", rest[0], rest[1])
+		return nil
+
+	case "secret":
+		if len(rest) != 1 {
+			return fmt.Errorf("usage: runner project secret <slug>")
+		}
+		secret, err := projects.Secret(ctx, pool, rest[0])
+		if err != nil {
+			return err
+		}
+		fmt.Println(secret)
+		return nil
+
+	default:
+		return fmt.Errorf("unknown project command %q\n\n%s", cmd, usage)
+	}
+}
+
+// takeFlag removes "--name value" (or "--name=value") from args, wherever it is.
+func takeFlag(args []string, name string) (string, []string) {
+	var value string
+	var rest []string
+	for i := 0; i < len(args); i++ {
+		switch {
+		case args[i] == name && i+1 < len(args):
+			value = args[i+1]
+			i++
+		case strings.HasPrefix(args[i], name+"="):
+			value = strings.TrimPrefix(args[i], name+"=")
+		default:
+			rest = append(rest, args[i])
+		}
+	}
+	return value, rest
+}

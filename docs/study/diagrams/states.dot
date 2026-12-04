@@ -1,0 +1,18 @@
+digraph G {
+  rankdir=LR; pad=0.3; nodesep=0.6; ranksep=0.9;
+  node [fontname="Helvetica", fontsize=13, shape=box, style="rounded,filled", fillcolor="white", color="#222222", penwidth=1.4];
+  edge [fontname="Helvetica", fontsize=11, color="#333333"];
+  start [shape=point, width=0.15, fillcolor=black];
+  pending [label="pending", fillcolor="#eeeeee"];
+  running [label="running", fillcolor="#cccccc"];
+  completed [label="completed", peripheries=2];
+  failed [label="failed", peripheries=2];
+  retrying [label="retrying\n(fase 3)", style="rounded,dashed"];
+  start -> pending [label="POST /v1/jobs"];
+  pending -> running [label="claim\n(SKIP LOCKED)"];
+  running -> completed [label="handler ok"];
+  running -> failed [label="erro ou panic"];
+  running -> retrying [style=dashed, label="erro\n(tem tentativas)"];
+  retrying -> pending [style=dashed, label="após backoff"];
+  running -> pending [style=dashed, label="lease expirou\n(fase 4)", constraint=false];
+}

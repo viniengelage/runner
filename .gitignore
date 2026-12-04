@@ -1,0 +1,6 @@
+bin/
+.env
+node_modules/
+dist/
+docs/study/build/
+.DS_Store

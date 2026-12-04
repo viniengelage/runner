@@ -1,0 +1,131 @@
+// Package dispatch delivers jobs to the project's app: a signed HTTP POST to
+// its endpoint (docs/protocol.md). It is the worker.Handler used in production.
+package dispatch
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"net/http"
+	"strconv"
+	"time"
+
+	"github.com/jackc/pgx/v5/pgxpool"
+
+	"github.com/viniengelage/runner/internal/projects"
+	"github.com/viniengelage/runner/internal/protocol"
+	"github.com/viniengelage/runner/internal/queue"
+	"github.com/viniengelage/runner/internal/worker"
+)
+
+var ErrNoEndpoint = errors.New("project has no endpoint configured (runner project endpoint <slug> <url>)")
+
+// HTTPError is a response outside 2xx. Phase 3 uses Status to decide whether a
+// retry makes sense (a 503 might pass next time, a 400 will not).
+type HTTPError struct {
+	Status int
+	Body   string
+}
+
+func (e *HTTPError) Error() string {
+	if e.Body == "" {
+		return fmt.Sprintf("app answered %d", e.Status)
+	}
+	return fmt.Sprintf("app answered %d: %s", e.Status, e.Body)
+}
+
+// TimeoutError means the app did not answer in time. The important part: the
+// app may have done the work anyway. The runner cannot tell (docs/notes/fase-2.md).
+type TimeoutError struct{ After time.Duration }
+
+func (e *TimeoutError) Error() string {
+	return fmt.Sprintf("no answer within %s (the app may still have run the job)", e.After)
+}
+
+type Dispatcher struct {
+	pool     *pgxpool.Pool
+	client   *http.Client
+	timeout  time.Duration
+	simulate worker.Handler
+	now      func() time.Time
+}
+
+func New(pool *pgxpool.Pool, timeout time.Duration) *Dispatcher {
+	return &Dispatcher{
+		pool: pool,
+		client: &http.Client{
+			// Redirects are not followed: the signature was made for this URL, and
+			// a redirect is more often a misconfigured endpoint (http→https, a
+			// login page) than something the job should go through.
+			CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
+		},
+		timeout:  timeout,
+		simulate: worker.Simulate{},
+		now:      time.Now,
+	}
+}
+
+const (
+	maxErrorBody = 1 << 10  // kept in last_error
+	maxDrain     = 64 << 10 // read and dropped so the connection can be reused
+)
+
+func (d *Dispatcher) Handle(ctx context.Context, job queue.Job) error {
+	// One indexed lookup per job: fine at this scale, and an endpoint change
+	// takes effect on the next job with no cache to invalidate.
+	target, err := projects.TargetOf(ctx, d.pool, job.ProjectID)
+	if err != nil {
+		return fmt.Errorf("load project: %w", err)
+	}
+	switch target.Endpoint {
+	case "":
+		return ErrNoEndpoint
+	case projects.SimulateEndpoint:
+		return d.simulate.Handle(ctx, job)
+	}
+
+	body, err := json.Marshal(protocol.Envelope{
+		ID:        job.ID,
+		Queue:     job.Queue,
+		Attempt:   job.Attempts,
+		Payload:   job.Payload,
+		CreatedAt: job.CreatedAt,
+	})
+	if err != nil {
+		return fmt.Errorf("encode envelope: %w", err)
+	}
+
+	ctx, cancel := context.WithTimeout(ctx, d.timeout)
+	defer cancel()
+
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, target.Endpoint, bytes.NewReader(body))
+	if err != nil {
+		return fmt.Errorf("build request: %w", err)
+	}
+	req.Header.Set("Content-Type", "application/json")
+	req.Header.Set("User-Agent", "runner")
+	req.Header.Set(protocol.JobIDHeader, job.ID)
+	req.Header.Set(protocol.AttemptHeader, strconv.Itoa(job.Attempts))
+	// Signed right before sending, so the timestamp is as fresh as possible.
+	req.Header.Set(protocol.SignatureHeader, protocol.Sign(target.Secret, d.now(), body))
+
+	resp, err := d.client.Do(req)
+	if err != nil {
+		if errors.Is(err, context.DeadlineExceeded) {
+			return &TimeoutError{After: d.timeout}
+		}
+		return fmt.Errorf("request failed: %w", err)
+	}
+	defer resp.Body.Close()
+
+	snippet, _ := io.ReadAll(io.LimitReader(resp.Body, maxErrorBody))
+	io.Copy(io.Discard, io.LimitReader(resp.Body, maxDrain))
+
+	if resp.StatusCode >= 200 && resp.StatusCode < 300 {
+		return nil
+	}
+	return &HTTPError{Status: resp.StatusCode, Body: string(bytes.TrimSpace(snippet))}
+}

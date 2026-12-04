@@ -1,0 +1,21 @@
+digraph G {
+  rankdir=TB; pad=0.3; nodesep=0.25; ranksep=0.18;
+  node [fontname="Helvetica", fontsize=11.5, shape=box, style="rounded,filled", fillcolor="white", color="#222222", penwidth=1.2, width=5.2, align=left];
+  edge [color="#555555", arrowsize=0.6];
+  f0 [label="0 · Esqueleto, migrations, /health   ✓", fillcolor="#bbbbbb"];
+  f1 [label="1 · Fila, workers, SKIP LOCKED   ✓", fillcolor="#bbbbbb"];
+  p  [label="+ Painel temporário   ✓", fillcolor="#bbbbbb"];
+  f2 [label="2 · Despacho HTTP assinado (HMAC)"];
+  f3 [label="3 · Retry, backoff, dead letter"];
+  f4 [label="4 · Leases, heartbeat, reaper"];
+  f5 [label="5 · Idempotência"];
+  f6 [label="6 · Delay, cron, eleição de líder"];
+  f7 [label="7 · Concorrência por chave, fairness"];
+  f8 [label="8 · SDK TypeScript + app de exemplo"];
+  f9 [label="9 · Dashboard em React"];
+  f10 [label="10 · Tempo real (LISTEN/NOTIFY + SSE), métricas"];
+  f11 [label="11 · Auth do dashboard, times"];
+  f12 [label="12 · Workflows com steps (durable execution)"];
+  f13 [label="13 · Site de docs, release open source"];
+  f0->f1->p->f2->f3->f4->f5->f6->f7->f8->f9->f10->f11->f12->f13;
+}

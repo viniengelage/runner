@@ -1,0 +1,22 @@
+name: runner
+
+services:
+  db:
+    image: postgres:18-alpine
+    restart: unless-stopped
+    environment:
+      POSTGRES_DB: runner
+      POSTGRES_USER: runner
+      POSTGRES_PASSWORD: runner
+    ports: ["127.0.0.1:${RUNNER_DB_PORT:-5434}:5432"]
+    volumes:
+      # Postgres 18 images keep data under /var/lib/postgresql (not .../data).
+      - pgdata:/var/lib/postgresql
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U runner -d runner"]
+      interval: 2s
+      timeout: 3s
+      retries: 30
+
+volumes:
+  pgdata:

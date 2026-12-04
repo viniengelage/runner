@@ -1,0 +1,49 @@
+# runner
+
+> Nome provisório.
+
+Um executor de jobs em segundo plano, self-hosted, inspirado no trigger.dev, em escala menor: filas, retries, idempotência, tarefas agendadas e um dashboard para acompanhar tudo. Um binário em Go e um Postgres.
+
+Também é um laboratório de estudo: cada decisão está em [`docs/decisions`](docs/decisions) e cada fase tem notas em [`docs/notes`](docs/notes). Veja o [roadmap](docs/roadmap.md).
+
+## Rodando
+
+Requer Go 1.27+ e Docker.
+
+```sh
+make dev     # sobe o Postgres, aplica migrations e inicia em :8080
+open http://localhost:8080   # painel (temporário, sem autenticação)
+make test    # testes (com -race)
+make psql    # shell no schema do runner
+```
+
+## Usando
+
+```sh
+# cria um projeto apontando para o seu app e imprime a API key (mostrada uma única vez)
+KEY=$(go run ./cmd/runner project create meu-app --endpoint http://localhost:3000/jobs)
+
+# app de exemplo em Bun que verifica a assinatura e executa os jobs
+RUNNER_SIGNING_SECRET=$(go run ./cmd/runner project secret meu-app) bun scripts/receiver.ts
+
+curl -X POST localhost:8080/v1/jobs -H "Authorization: Bearer $KEY" \
+  -d '{"queue": "emails", "payload": {"sleep_ms": 300}}'
+
+curl localhost:8080/v1/jobs/<id> -H "Authorization: Bearer $KEY"
+
+scripts/demo.sh 200   # enfileira 200 jobs variados (alguns falham)
+```
+
+O runner entrega cada job com um `POST` assinado no endpoint do projeto: veja o [protocolo](docs/protocol.md). O endpoint especial `simulate://` usa um handler falso que lê `sleep_ms`, `fail` e `panic` do payload (é o que o painel e o `demo.sh` usam).
+
+## Configuração
+
+| Variável | Padrão | |
+|---|---|---|
+| `DATABASE_URL` | — | Postgres 18+ |
+| `RUNNER_SCHEMA` | `runner` | Schema onde ficam as tabelas. Permite dividir um Postgres existente. |
+| `RUNNER_HTTP_ADDR` | `:8080` | Endereço do servidor HTTP |
+| `RUNNER_WORKER_CONCURRENCY` | `10` | Jobs simultâneos por instância |
+| `RUNNER_POLL_INTERVAL` | `500ms` | Intervalo de busca quando a fila está vazia |
+| `RUNNER_SHUTDOWN_TIMEOUT` | `30s` | Quanto esperar pelos jobs em andamento ao desligar |
+| `RUNNER_DISPATCH_TIMEOUT` | `30s` | Quanto esperar pela resposta do app em cada job |

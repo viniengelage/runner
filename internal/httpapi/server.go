@@ -1,0 +1,79 @@
+package httpapi
+
+import (
+	"context"
+	"errors"
+	"log/slog"
+	"net/http"
+	"time"
+
+	"github.com/jackc/pgx/v5/pgxpool"
+	"github.com/viniengelage/runner/internal/queue"
+)
+
+type Deps struct {
+	Pool        *pgxpool.Pool
+	Store       *queue.Store
+	Logger      *slog.Logger
+	DatabaseURL string
+	WorkerID    string
+	Concurrency int
+	Dashboard   http.Handler
+}
+
+func NewHandler(d Deps) http.Handler {
+	mux := http.NewServeMux()
+	mux.HandleFunc("GET /health", health(d.Pool))
+
+	auth := requireAPIKey(d.Pool, d.Logger)
+	mux.Handle("POST /v1/jobs", auth(enqueueJob(d.Store, d.Logger)))
+	mux.Handle("GET /v1/jobs/{id}", auth(getJob(d.Store, d.Logger)))
+
+	registerManage(mux, d)
+	if d.Dashboard != nil {
+		mux.Handle("GET /", d.Dashboard)
+	}
+	return mux
+}
+
+// Serve runs the HTTP server until ctx is cancelled, then gives in-flight
+// requests up to 10 seconds to finish.
+func Serve(ctx context.Context, addr string, handler http.Handler, logger *slog.Logger) error {
+	srv := &http.Server{
+		Addr:              addr,
+		Handler:           handler,
+		ReadHeaderTimeout: 5 * time.Second,
+	}
+
+	errCh := make(chan error, 1)
+	go func() {
+		errCh <- srv.ListenAndServe()
+	}()
+	logger.Info("http server listening", "addr", addr)
+
+	select {
+	case err := <-errCh:
+		return err
+	case <-ctx.Done():
+	}
+
+	logger.Info("shutting down http server")
+	shutdownCtx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	if err := srv.Shutdown(shutdownCtx); err != nil && !errors.Is(err, http.ErrServerClosed) {
+		return err
+	}
+	return nil
+}
+
+func health(pool *pgxpool.Pool) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		ctx, cancel := context.WithTimeout(r.Context(), 2*time.Second)
+		defer cancel()
+		if err := pool.Ping(ctx); err != nil {
+			writeError(w, http.StatusServiceUnavailable, "database_unavailable", "database is not reachable")
+			return
+		}
+		writeJSON(w, http.StatusOK, map[string]string{"status": "ok"})
+	}
+}

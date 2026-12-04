@@ -1,0 +1,21 @@
+digraph G {
+  rankdir=TB; pad=0.3; nodesep=0.35; ranksep=0.55;
+  node [fontname="Helvetica", fontsize=12, shape=box, style="rounded,filled", fillcolor="white", color="#222222", penwidth=1.3];
+  edge [color="#444444", arrowsize=0.8];
+  main [label="cmd/runner\n(main)", fillcolor="#cccccc"];
+  httpapi [label="internal/httpapi"];
+  worker  [label="internal/worker"];
+  dashboard [label="internal/dashboard"];
+  lab [label="internal/lab"];
+  projects [label="internal/projects"];
+  queue [label="internal/queue", fillcolor="#e6e6e6"];
+  config [label="internal/config"];
+  db [label="internal/db", fillcolor="#e6e6e6"];
+  migrations [label="migrations\n(*.sql embutidos)"];
+  main -> {httpapi worker dashboard config db projects queue};
+  httpapi -> {queue projects lab};
+  worker -> queue;
+  lab -> db;
+  db -> migrations;
+  {rank=same; queue projects lab}
+}

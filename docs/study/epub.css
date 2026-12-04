@@ -1,0 +1,26 @@
+/* Tuned for e-ink: no color dependence, wrapped code, readable tables. */
+body { font-family: serif; line-height: 1.5; }
+h1 { font-size: 1.6em; margin: 0 0 0.8em; page-break-before: always; }
+h2 { font-size: 1.25em; margin: 1.4em 0 0.5em; }
+h3 { font-size: 1.08em; margin: 1.2em 0 0.4em; }
+p { margin: 0 0 0.7em; text-align: left; }
+code { font-family: monospace; font-size: 0.88em; }
+pre {
+  font-family: monospace; font-size: 0.74em; line-height: 1.35;
+  white-space: pre-wrap; word-wrap: break-word;
+  border-left: 3px solid #000; padding: 0.4em 0 0.4em 0.7em; margin: 0.6em 0 1em;
+  page-break-inside: avoid;
+}
+pre code { font-size: 1em; }
+figure { margin: 1.2em 0; text-align: center; page-break-inside: avoid; }
+figure img { max-width: 100%; height: auto; }
+figcaption { font-size: 0.85em; font-style: italic; margin-top: 0.4em; }
+img { max-width: 100%; }
+table { border-collapse: collapse; width: 100%; margin: 0.8em 0 1.1em; font-size: 0.85em; }
+th, td { border: 1px solid #555; padding: 0.3em 0.45em; text-align: left; vertical-align: top; }
+th { font-weight: bold; background: #e8e8e8; }
+blockquote { margin: 1em 0; padding: 0.5em 0.8em; border: 1px solid #000; font-size: 0.95em; }
+blockquote p:last-child { margin-bottom: 0; }
+dl dt { font-weight: bold; margin-top: 0.7em; }
+dl dd { margin: 0.1em 0 0 1em; }
+nav#toc ol { list-style: none; padding-left: 1em; }

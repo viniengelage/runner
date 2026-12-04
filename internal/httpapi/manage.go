@@ -1,0 +1,220 @@
+package httpapi
+
+import (
+	"encoding/json"
+	"errors"
+	"fmt"
+	"math/rand/v2"
+	"net/http"
+	"strconv"
+	"sync"
+	"time"
+
+	"github.com/viniengelage/runner/internal/lab"
+	"github.com/viniengelage/runner/internal/projects"
+	"github.com/viniengelage/runner/internal/queue"
+)
+
+// Management API used by the dashboard. It has NO authentication yet (phase 11):
+// keep the runner on a private network until then.
+func registerManage(mux *http.ServeMux, d Deps) {
+	m := &manage{Deps: d}
+	mux.HandleFunc("GET /api/overview", m.overview)
+	mux.HandleFunc("GET /api/projects", m.listProjects)
+	mux.HandleFunc("POST /api/projects", m.createProject)
+	mux.HandleFunc("GET /api/jobs", m.listJobs)
+	mux.HandleFunc("GET /api/jobs/{id}", m.getJob)
+	mux.HandleFunc("POST /api/jobs/batch", m.enqueueBatch)
+	mux.HandleFunc("POST /api/jobs/purge", m.purge)
+	mux.HandleFunc("GET /api/timeline", m.timeline)
+	mux.HandleFunc("POST /api/lab/claim", m.claimExperiment)
+}
+
+type manage struct {
+	Deps
+	labRunning sync.Mutex
+}
+
+func (m *manage) overview(w http.ResponseWriter, r *http.Request) {
+	o, err := m.Store.Overview(r.Context())
+	if err != nil {
+		internalError(w, m.Logger, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{
+		"overview": o,
+		"self":     map[string]any{"worker": m.WorkerID, "concurrency": m.Concurrency},
+	})
+}
+
+func (m *manage) listProjects(w http.ResponseWriter, r *http.Request) {
+	list, err := projects.List(r.Context(), m.Pool)
+	if err != nil {
+		internalError(w, m.Logger, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, list)
+}
+
+func (m *manage) createProject(w http.ResponseWriter, r *http.Request) {
+	var req struct {
+		Slug     string `json:"slug"`
+		Name     string `json:"name"`
+		Endpoint string `json:"endpoint_url"`
+	}
+	if !decode(w, r, &req) {
+		return
+	}
+	p, key, err := projects.Create(r.Context(), m.Pool, req.Slug, req.Name, req.Endpoint)
+	if err != nil {
+		writeError(w, http.StatusBadRequest, "invalid_project", err.Error())
+		return
+	}
+	writeJSON(w, http.StatusCreated, map[string]any{"project": p, "api_key": key})
+}
+
+func (m *manage) listJobs(w http.ResponseWriter, r *http.Request) {
+	limit, _ := strconv.Atoi(r.URL.Query().Get("limit"))
+	if limit <= 0 || limit > 500 {
+		limit = 100
+	}
+	jobs, err := m.Store.Recent(r.Context(), r.URL.Query().Get("state"), limit)
+	if err != nil {
+		internalError(w, m.Logger, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, jobs)
+}
+
+func (m *manage) getJob(w http.ResponseWriter, r *http.Request) {
+	job, err := m.Store.GetAny(r.Context(), r.PathValue("id"))
+	if errors.Is(err, queue.ErrNotFound) {
+		writeError(w, http.StatusNotFound, "not_found", "job not found")
+		return
+	}
+	if err != nil {
+		internalError(w, m.Logger, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, job)
+}
+
+// enqueueBatch builds simulated workloads: random durations within a range,
+// and a share of jobs that fail or panic.
+func (m *manage) enqueueBatch(w http.ResponseWriter, r *http.Request) {
+	var req struct {
+		ProjectID  string  `json:"project_id"`
+		Queue      string  `json:"queue"`
+		Count      int     `json:"count"`
+		SleepMinMs int     `json:"sleep_min_ms"`
+		SleepMaxMs int     `json:"sleep_max_ms"`
+		FailPct    float64 `json:"fail_pct"`
+		PanicPct   float64 `json:"panic_pct"`
+	}
+	if !decode(w, r, &req) {
+		return
+	}
+	if req.Queue == "" {
+		req.Queue = "default"
+	}
+	switch {
+	case req.ProjectID == "":
+		writeError(w, http.StatusBadRequest, "invalid_batch", "project_id is required")
+		return
+	case req.Count < 1 || req.Count > 5000:
+		writeError(w, http.StatusBadRequest, "invalid_batch", "count must be between 1 and 5000")
+		return
+	case !queuePattern.MatchString(req.Queue):
+		writeError(w, http.StatusBadRequest, "invalid_queue", "invalid queue name")
+		return
+	case req.SleepMinMs < 0 || req.SleepMaxMs < req.SleepMinMs:
+		writeError(w, http.StatusBadRequest, "invalid_batch", "sleep range is invalid")
+		return
+	}
+
+	payloads := make([]json.RawMessage, req.Count)
+	for i := range payloads {
+		p := map[string]any{"sleep_ms": req.SleepMinMs + rand.IntN(req.SleepMaxMs-req.SleepMinMs+1)}
+		switch roll := rand.Float64() * 100; {
+		case roll < req.PanicPct:
+			p["panic"] = true
+		case roll < req.PanicPct+req.FailPct:
+			p["fail"] = fmt.Sprintf("simulated failure #%d", i+1)
+		}
+		payloads[i], _ = json.Marshal(p)
+	}
+
+	n, err := m.Store.EnqueueBatch(r.Context(), req.ProjectID, req.Queue, payloads)
+	if err != nil {
+		internalError(w, m.Logger, err)
+		return
+	}
+	writeJSON(w, http.StatusCreated, map[string]int64{"enqueued": n})
+}
+
+func (m *manage) purge(w http.ResponseWriter, r *http.Request) {
+	n, err := m.Store.PurgeFinished(r.Context())
+	if err != nil {
+		internalError(w, m.Logger, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]int64{"deleted": n})
+}
+
+func (m *manage) timeline(w http.ResponseWriter, r *http.Request) {
+	seconds, _ := strconv.Atoi(r.URL.Query().Get("seconds"))
+	if seconds <= 0 || seconds > 600 {
+		seconds = 30
+	}
+	items, err := m.Store.Timeline(r.Context(), time.Duration(seconds)*time.Second)
+	if err != nil {
+		internalError(w, m.Logger, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, items)
+}
+
+func (m *manage) claimExperiment(w http.ResponseWriter, r *http.Request) {
+	var req struct {
+		Jobs      int `json:"jobs"`
+		Workers   int `json:"workers"`
+		Batch     int `json:"batch"`
+		LatencyMs int `json:"latency_ms"`
+	}
+	if !decode(w, r, &req) {
+		return
+	}
+	if req.Jobs < 1 || req.Jobs > 2000 || req.Workers < 1 || req.Workers > 32 ||
+		req.Batch < 1 || req.Batch > 100 || req.LatencyMs < 0 || req.LatencyMs > 200 {
+		writeError(w, http.StatusBadRequest, "invalid_experiment",
+			"limits: jobs 1-2000, workers 1-32, batch 1-100, latency 0-200ms")
+		return
+	}
+	// Two experiments at once would compete for the same database and skew each other.
+	if !m.labRunning.TryLock() {
+		writeError(w, http.StatusConflict, "busy", "an experiment is already running")
+		return
+	}
+	defer m.labRunning.Unlock()
+
+	results, err := lab.RunClaimExperiment(r.Context(), m.DatabaseURL, lab.ClaimOptions{
+		Jobs: req.Jobs, Workers: req.Workers, Batch: req.Batch,
+		Latency: time.Duration(req.LatencyMs) * time.Millisecond,
+	})
+	if err != nil {
+		internalError(w, m.Logger, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, results)
+}
+
+func decode(w http.ResponseWriter, r *http.Request, v any) bool {
+	r.Body = http.MaxBytesReader(w, r.Body, maxBodyBytes)
+	dec := json.NewDecoder(r.Body)
+	dec.DisallowUnknownFields()
+	if err := dec.Decode(v); err != nil {
+		writeError(w, http.StatusBadRequest, "invalid_body", err.Error())
+		return false
+	}
+	return true
+}
