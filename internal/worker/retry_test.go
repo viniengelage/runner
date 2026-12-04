@@ -115,7 +115,7 @@ func (e flakyEnv) waitState(t *testing.T, id, state string) queue.Job {
 func TestRetriesUntilSuccess(t *testing.T) {
 	e := newEnv(t)
 	e.run(t, Simulate{})
-	job, _ := e.store.Enqueue(e.ctx, e.proj.ID, "q", json.RawMessage(`{"fail_attempts":2}`),
+	job, _, _ := e.store.Enqueue(e.ctx, e.proj.ID, "q", json.RawMessage(`{"fail_attempts":2}`),
 		queue.Options{MaxAttempts: ptr(5), RetryDelayMS: ptr(20)})
 
 	j := e.waitState(t, job.ID, queue.StateCompleted)
@@ -139,7 +139,7 @@ func TestRetriesUntilSuccess(t *testing.T) {
 func TestOutOfAttemptsIsDeadLetter(t *testing.T) {
 	e := newEnv(t)
 	e.run(t, Simulate{})
-	job, _ := e.store.Enqueue(e.ctx, e.proj.ID, "q", json.RawMessage(`{"fail":"still down"}`),
+	job, _, _ := e.store.Enqueue(e.ctx, e.proj.ID, "q", json.RawMessage(`{"fail":"still down"}`),
 		queue.Options{MaxAttempts: ptr(3), RetryDelayMS: ptr(10)})
 
 	j := e.waitState(t, job.ID, queue.StateFailed)
@@ -163,7 +163,7 @@ func TestOutOfAttemptsIsDeadLetter(t *testing.T) {
 func TestPermanentErrorIsNotRetried(t *testing.T) {
 	e := newEnv(t)
 	e.run(t, Simulate{})
-	job, _ := e.store.Enqueue(e.ctx, e.proj.ID, "q", json.RawMessage(`{"fail":"invalid cpf","permanent":true}`),
+	job, _, _ := e.store.Enqueue(e.ctx, e.proj.ID, "q", json.RawMessage(`{"fail":"invalid cpf","permanent":true}`),
 		queue.Options{MaxAttempts: ptr(5), RetryDelayMS: ptr(10)})
 
 	if j := e.waitState(t, job.ID, queue.StateFailed); j.Attempts != 1 {
@@ -182,7 +182,7 @@ func TestCancelWhileRunning(t *testing.T) {
 		<-release
 		return errors.New("failed after cancel")
 	}))
-	job, _ := e.store.Enqueue(e.ctx, e.proj.ID, "q", json.RawMessage(`{}`), queue.Options{RetryDelayMS: ptr(0)})
+	job, _, _ := e.store.Enqueue(e.ctx, e.proj.ID, "q", json.RawMessage(`{}`), queue.Options{RetryDelayMS: ptr(0)})
 	e.waitState(t, job.ID, queue.StateRunning)
 
 	if _, err := e.store.Cancel(e.ctx, e.proj.ID, job.ID); err != nil {

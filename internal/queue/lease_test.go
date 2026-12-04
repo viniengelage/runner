@@ -59,7 +59,7 @@ func TestReapWithoutAttemptsLeftFails(t *testing.T) {
 	store := queue.NewStore(pool)
 	p, _, _ := projects.Create(ctx, pool, "test", "", "")
 	one := 1
-	job, _ := store.Enqueue(ctx, p.ID, "q", json.RawMessage(`{}`), queue.Options{MaxAttempts: &one})
+	job, _, _ := store.Enqueue(ctx, p.ID, "q", json.RawMessage(`{}`), queue.Options{MaxAttempts: &one})
 
 	store.Claim(ctx, "w1", 1, time.Minute)
 	pool.Exec(ctx, `UPDATE jobs SET lease_until = now() - interval '1 second'`)
@@ -76,8 +76,8 @@ func TestHeartbeatReportsLostJobs(t *testing.T) {
 	ctx := t.Context()
 	store := queue.NewStore(pool)
 	p, _, _ := projects.Create(ctx, pool, "test", "", "")
-	a, _ := store.Enqueue(ctx, p.ID, "q", json.RawMessage(`{}`), queue.Options{})
-	b, _ := store.Enqueue(ctx, p.ID, "q", json.RawMessage(`{}`), queue.Options{})
+	a, _, _ := store.Enqueue(ctx, p.ID, "q", json.RawMessage(`{}`), queue.Options{})
+	b, _, _ := store.Enqueue(ctx, p.ID, "q", json.RawMessage(`{}`), queue.Options{})
 	store.Claim(ctx, "w1", 2, time.Minute)
 
 	store.Cancel(ctx, p.ID, b.ID)

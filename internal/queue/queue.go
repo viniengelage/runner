@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"time"
 
 	"github.com/jackc/pgx/v5"
@@ -12,22 +13,23 @@ import (
 )
 
 type Job struct {
-	ID           string          `db:"id" json:"id"`
-	ProjectID    string          `db:"project_id" json:"project_id"`
-	Queue        string          `db:"queue" json:"queue"`
-	Payload      json.RawMessage `db:"payload" json:"payload"`
-	State        string          `db:"state" json:"state"`
-	Attempts     int             `db:"attempts" json:"attempts"`
-	LastError    *string         `db:"last_error" json:"last_error"`
-	Worker       *string         `db:"worker" json:"worker"`
-	MaxAttempts  int             `db:"max_attempts" json:"max_attempts"`
-	RetryDelayMS int             `db:"retry_delay_ms" json:"retry_delay_ms"`
-	TimeoutMS    *int            `db:"timeout_ms" json:"timeout_ms"`
-	LeaseUntil   *time.Time      `db:"lease_until" json:"lease_until"`
-	RunAt        time.Time       `db:"run_at" json:"run_at"`
-	CreatedAt    time.Time       `db:"created_at" json:"created_at"`
-	StartedAt    *time.Time      `db:"started_at" json:"started_at"`
-	FinishedAt   *time.Time      `db:"finished_at" json:"finished_at"`
+	ID             string          `db:"id" json:"id"`
+	ProjectID      string          `db:"project_id" json:"project_id"`
+	Queue          string          `db:"queue" json:"queue"`
+	Payload        json.RawMessage `db:"payload" json:"payload"`
+	State          string          `db:"state" json:"state"`
+	Attempts       int             `db:"attempts" json:"attempts"`
+	LastError      *string         `db:"last_error" json:"last_error"`
+	Worker         *string         `db:"worker" json:"worker"`
+	MaxAttempts    int             `db:"max_attempts" json:"max_attempts"`
+	RetryDelayMS   int             `db:"retry_delay_ms" json:"retry_delay_ms"`
+	TimeoutMS      *int            `db:"timeout_ms" json:"timeout_ms"`
+	IdempotencyKey *string         `db:"idempotency_key" json:"idempotency_key"`
+	LeaseUntil     *time.Time      `db:"lease_until" json:"lease_until"`
+	RunAt          time.Time       `db:"run_at" json:"run_at"`
+	CreatedAt      time.Time       `db:"created_at" json:"created_at"`
+	StartedAt      *time.Time      `db:"started_at" json:"started_at"`
+	FinishedAt     *time.Time      `db:"finished_at" json:"finished_at"`
 }
 
 const (
@@ -43,6 +45,9 @@ var (
 	// ErrConflict: the job is not in a state that allows the operation (say,
 	// cancelling a job that already completed).
 	ErrConflict = errors.New("job state does not allow this")
+	// ErrKeyReused: an idempotency key came back with a different queue or
+	// payload. That is a client bug; answering with the old job would hide it.
+	ErrKeyReused = errors.New("idempotency key already used for a different job")
 )
 
 const (
@@ -55,12 +60,15 @@ type Options struct {
 	MaxAttempts  *int `json:"max_attempts"`
 	RetryDelayMS *int `json:"retry_delay_ms"`
 	TimeoutMS    *int `json:"timeout_ms"`
+	// IdempotencyKey makes the enqueue safe to repeat: the same key in the
+	// same project returns the job created the first time.
+	IdempotencyKey *string `json:"idempotency_key"`
 }
 
-const columns = `id, project_id, queue, payload, state, attempts, last_error, worker, max_attempts, retry_delay_ms, timeout_ms, lease_until, run_at, created_at, started_at, finished_at`
+const columns = `id, project_id, queue, payload, state, attempts, last_error, worker, max_attempts, retry_delay_ms, timeout_ms, idempotency_key, lease_until, run_at, created_at, started_at, finished_at`
 
 // Same columns, qualified, for queries that join or alias jobs as j.
-const claimedColumns = `j.id, j.project_id, j.queue, j.payload, j.state, j.attempts, j.last_error, j.worker, j.max_attempts, j.retry_delay_ms, j.timeout_ms, j.lease_until, j.run_at, j.created_at, j.started_at, j.finished_at`
+const claimedColumns = `j.id, j.project_id, j.queue, j.payload, j.state, j.attempts, j.last_error, j.worker, j.max_attempts, j.retry_delay_ms, j.timeout_ms, j.idempotency_key, j.lease_until, j.run_at, j.created_at, j.started_at, j.finished_at`
 
 type Store struct {
 	pool *pgxpool.Pool
@@ -70,7 +78,9 @@ func NewStore(pool *pgxpool.Pool) *Store {
 	return &Store{pool: pool}
 }
 
-func (s *Store) Enqueue(ctx context.Context, projectID, queue string, payload json.RawMessage, opts Options) (Job, error) {
+// Enqueue creates a job. With an idempotency key that was already used, it
+// returns the existing job and created=false instead.
+func (s *Store) Enqueue(ctx context.Context, projectID, queue string, payload json.RawMessage, opts Options) (job Job, created bool, err error) {
 	maxAttempts, retryDelay := DefaultMaxAttempts, DefaultRetryDelayMS
 	if opts.MaxAttempts != nil {
 		maxAttempts = *opts.MaxAttempts
@@ -78,15 +88,53 @@ func (s *Store) Enqueue(ctx context.Context, projectID, queue string, payload js
 	if opts.RetryDelayMS != nil {
 		retryDelay = *opts.RetryDelayMS
 	}
+
+	// ON CONFLICT DO NOTHING: if the key exists, the INSERT returns no row
+	// instead of failing. The unique index decides, atomically, who was first.
 	rows, err := s.pool.Query(ctx, `
-		INSERT INTO jobs (project_id, queue, payload, max_attempts, retry_delay_ms, timeout_ms)
-		VALUES ($1, $2, $3, $4, $5, $6) RETURNING `+columns,
-		projectID, queue, payload, maxAttempts, retryDelay, opts.TimeoutMS,
+		INSERT INTO jobs (project_id, queue, payload, max_attempts, retry_delay_ms, timeout_ms, idempotency_key)
+		VALUES ($1, $2, $3, $4, $5, $6, $7)
+		ON CONFLICT (project_id, idempotency_key) WHERE idempotency_key IS NOT NULL DO NOTHING
+		RETURNING `+columns,
+		projectID, queue, payload, maxAttempts, retryDelay, opts.TimeoutMS, opts.IdempotencyKey,
 	)
 	if err != nil {
-		return Job{}, err
+		return Job{}, false, err
 	}
-	return pgx.CollectExactlyOneRow(rows, pgx.RowToStructByName[Job])
+	job, err = pgx.CollectExactlyOneRow(rows, pgx.RowToStructByName[Job])
+	if err == nil {
+		return job, true, nil
+	}
+	if !errors.Is(err, pgx.ErrNoRows) {
+		return Job{}, false, err
+	}
+
+	// The key was taken. Return that job, if it is the same request. Payloads
+	// are compared as jsonb, so key order and spacing do not matter.
+	var same bool
+	rows, err = s.pool.Query(ctx, `
+		SELECT `+columns+`, (queue = $3 AND payload = $4::jsonb) AS same
+		FROM jobs WHERE project_id = $1 AND idempotency_key = $2`,
+		projectID, opts.IdempotencyKey, queue, payload,
+	)
+	if err != nil {
+		return Job{}, false, err
+	}
+	type withSame struct {
+		Job
+		Same bool `db:"same"`
+	}
+	existing, err := pgx.CollectExactlyOneRow(rows, pgx.RowToStructByName[withSame])
+	if err != nil {
+		// Possible if the first job was deleted (purge) between the two
+		// statements: rare enough to surface as an error the client retries.
+		return Job{}, false, fmt.Errorf("idempotency key lookup: %w", err)
+	}
+	job, same = existing.Job, existing.Same
+	if !same {
+		return job, false, ErrKeyReused
+	}
+	return job, false, nil
 }
 
 // EnqueueBatch inserts many jobs in one statement: unnest turns the array

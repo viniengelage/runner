@@ -30,7 +30,7 @@ func TestPoolsRunEachJobExactlyOnce(t *testing.T) {
 
 	const total = 300
 	for range total {
-		if _, err := store.Enqueue(ctx, p.ID, "default", json.RawMessage(`{}`), queue.Options{}); err != nil {
+		if _, _, err := store.Enqueue(ctx, p.ID, "default", json.RawMessage(`{}`), queue.Options{}); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -81,9 +81,9 @@ func TestPoolRecordsFailuresAndPanics(t *testing.T) {
 
 	// One attempt only: this test is about recording the outcome, not retrying.
 	once := queue.Options{MaxAttempts: ptr(1)}
-	ok, _ := store.Enqueue(ctx, p.ID, "default", json.RawMessage(`{}`), once)
-	failing, _ := store.Enqueue(ctx, p.ID, "default", json.RawMessage(`{"fail":"boom"}`), once)
-	panicking, _ := store.Enqueue(ctx, p.ID, "default", json.RawMessage(`{"panic":true}`), once)
+	ok, _, _ := store.Enqueue(ctx, p.ID, "default", json.RawMessage(`{}`), once)
+	failing, _, _ := store.Enqueue(ctx, p.ID, "default", json.RawMessage(`{"fail":"boom"}`), once)
+	panicking, _, _ := store.Enqueue(ctx, p.ID, "default", json.RawMessage(`{"panic":true}`), once)
 
 	runCtx, cancel := context.WithCancel(ctx)
 	defer cancel()
@@ -113,7 +113,7 @@ func TestShutdownWaitsForRunningJobs(t *testing.T) {
 	ctx := t.Context()
 	store := queue.NewStore(pool)
 	p, _, _ := projects.Create(ctx, pool, "test", "", "")
-	job, _ := store.Enqueue(ctx, p.ID, "default", json.RawMessage(`{"sleep_ms":300}`), queue.Options{})
+	job, _, _ := store.Enqueue(ctx, p.ID, "default", json.RawMessage(`{"sleep_ms":300}`), queue.Options{})
 
 	runCtx, cancel := context.WithCancel(ctx)
 	wp := NewPool(store, Simulate{}, Config{Concurrency: 1, PollInterval: 10 * time.Millisecond, ShutdownTimeout: 2 * time.Second}, quiet)

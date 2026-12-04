@@ -27,7 +27,7 @@ func (e flakyEnv) start(t *testing.T, h Handler, cfg Config) {
 // The reaper of a live instance gives it back and it runs again.
 func TestDeadWorkersJobIsRecovered(t *testing.T) {
 	e := newEnv(t)
-	job, _ := e.store.Enqueue(e.ctx, e.proj.ID, "q", json.RawMessage(`{}`), queue.Options{})
+	job, _, _ := e.store.Enqueue(e.ctx, e.proj.ID, "q", json.RawMessage(`{}`), queue.Options{})
 	if _, err := e.store.Claim(e.ctx, "dead-worker", 1, lease); err != nil {
 		t.Fatal(err)
 	}
@@ -52,7 +52,7 @@ func TestHeartbeatKeepsLongJobAlive(t *testing.T) {
 		time.Sleep(4 * lease)
 		return nil
 	}), leaseCfg())
-	job, _ := e.store.Enqueue(e.ctx, e.proj.ID, "q", json.RawMessage(`{}`), queue.Options{})
+	job, _, _ := e.store.Enqueue(e.ctx, e.proj.ID, "q", json.RawMessage(`{}`), queue.Options{})
 
 	j := e.waitState(t, job.ID, queue.StateCompleted)
 	if j.Attempts != 1 || calls.Load() != 1 {
@@ -79,7 +79,7 @@ func TestZombieResultIsDiscarded(t *testing.T) {
 		return nil
 	}), frozen)
 
-	job, _ := e.store.Enqueue(e.ctx, e.proj.ID, "q", json.RawMessage(`{}`), queue.Options{})
+	job, _, _ := e.store.Enqueue(e.ctx, e.proj.ID, "q", json.RawMessage(`{}`), queue.Options{})
 	e.waitState(t, job.ID, queue.StateRunning)
 
 	// A healthy instance comes along: it reaps the expired lease and runs the job.
@@ -117,7 +117,7 @@ func TestLostLeaseCancelsTheHandler(t *testing.T) {
 			return nil
 		}
 	}), leaseCfg())
-	job, _ := e.store.Enqueue(e.ctx, e.proj.ID, "q", json.RawMessage(`{}`), queue.Options{})
+	job, _, _ := e.store.Enqueue(e.ctx, e.proj.ID, "q", json.RawMessage(`{}`), queue.Options{})
 	e.waitState(t, job.ID, queue.StateRunning)
 
 	e.store.Cancel(e.ctx, e.proj.ID, job.ID)

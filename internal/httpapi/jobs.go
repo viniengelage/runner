@@ -31,6 +31,8 @@ func validateOptions(o queue.Options) string {
 		return "retry_delay_ms must be between 0 and 3600000 (1h)"
 	case o.TimeoutMS != nil && (*o.TimeoutMS < 100 || *o.TimeoutMS > 900_000):
 		return "timeout_ms must be between 100 and 900000 (15min)"
+	case o.IdempotencyKey != nil && (*o.IdempotencyKey == "" || len(*o.IdempotencyKey) > 255):
+		return "idempotency_key must have 1 to 255 characters"
 	}
 	return ""
 }
@@ -57,17 +59,35 @@ func enqueueJob(store *queue.Store, logger *slog.Logger) http.HandlerFunc {
 		if len(req.Payload) == 0 {
 			req.Payload = json.RawMessage("{}")
 		}
+		// The key may come in the body or in the Idempotency-Key header (the
+		// IETF draft name, also used by Stripe). Both at once must agree.
+		if h := r.Header.Get("Idempotency-Key"); h != "" {
+			if req.IdempotencyKey != nil && *req.IdempotencyKey != h {
+				writeError(w, http.StatusBadRequest, "invalid_options", "Idempotency-Key header and idempotency_key field differ")
+				return
+			}
+			req.IdempotencyKey = &h
+		}
 		if msg := validateOptions(req.Options); msg != "" {
 			writeError(w, http.StatusBadRequest, "invalid_options", msg)
 			return
 		}
 
-		job, err := store.Enqueue(r.Context(), projectID(r), req.Queue, req.Payload, req.Options)
-		if err != nil {
+		job, created, err := store.Enqueue(r.Context(), projectID(r), req.Queue, req.Payload, req.Options)
+		switch {
+		case errors.Is(err, queue.ErrKeyReused):
+			writeError(w, http.StatusConflict, "idempotency_key_reused",
+				"this idempotency_key was already used with a different queue or payload (job "+job.ID+")")
+		case err != nil:
 			internalError(w, logger, err)
-			return
+		case created:
+			writeJSON(w, http.StatusCreated, job)
+		default:
+			// A repeat: same answer as the first time, but 200 instead of 201
+			// and a header, for clients that care to know.
+			w.Header().Set("Idempotent-Replayed", "true")
+			writeJSON(w, http.StatusOK, job)
 		}
-		writeJSON(w, http.StatusCreated, job)
 	}
 }
 

@@ -33,6 +33,10 @@ curl -X POST localhost:8080/v1/jobs -H "Authorization: Bearer $KEY" \
 curl -X POST localhost:8080/v1/jobs -H "Authorization: Bearer $KEY" \
   -d '{"queue": "emails", "payload": {}, "max_attempts": 5, "retry_delay_ms": 5000, "timeout_ms": 60000}'
 
+# seguro para repetir: a mesma chave devolve o mesmo job
+curl -X POST localhost:8080/v1/jobs -H "Authorization: Bearer $KEY" -H "Idempotency-Key: invoice-42-submit" \
+  -d '{"queue": "invoices", "payload": {"id": 42}}'
+
 curl localhost:8080/v1/jobs/<id> -H "Authorization: Bearer $KEY"
 curl -X POST localhost:8080/v1/jobs/<id>/cancel -H "Authorization: Bearer $KEY"
 curl -X POST localhost:8080/v1/jobs/<id>/retry  -H "Authorization: Bearer $KEY"   # tira do dead letter

@@ -74,6 +74,7 @@ Em `POST /v1/jobs`, ao lado de `queue` e `payload`:
 | `max_attempts` | `3` | Total de tentativas, a primeira incluída (1–100). |
 | `retry_delay_ms` | `1000` | Base do backoff (0–3600000). `0` retenta imediatamente. |
 | `timeout_ms` | `RUNNER_DISPATCH_TIMEOUT` | Quanto esperar a resposta em cada tentativa (100–900000). |
+| `idempotency_key` | — | Até 255 caracteres. Repetir o pedido com a mesma chave devolve o job original (`200`, header `Idempotent-Replayed: true`) em vez de criar outro. Mesma chave com fila ou payload diferente: `409`. Também aceito no header `Idempotency-Key`. |
 
 Equivalência com o pg-boss: `retryLimit: 3` → `max_attempts: 4`; `retryDelay: 5` → `retry_delay_ms: 5000`; `expireInSeconds: 600` → `timeout_ms: 600000`. O backoff é sempre exponencial.
 

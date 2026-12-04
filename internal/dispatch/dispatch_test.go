@@ -31,7 +31,7 @@ func setup(t *testing.T, endpoint string, timeout time.Duration) (*Dispatcher, s
 	if err != nil {
 		t.Fatal(err)
 	}
-	job, err := queue.NewStore(pool).Enqueue(ctx, p.ID, "emails", json.RawMessage(`{"to":"a@b.c"}`), queue.Options{})
+	job, _, err := queue.NewStore(pool).Enqueue(ctx, p.ID, "emails", json.RawMessage(`{"to":"a@b.c"}`), queue.Options{})
 	if err != nil {
 		t.Fatal(err)
 	}
