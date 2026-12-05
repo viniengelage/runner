@@ -33,7 +33,10 @@ func TestMetrics(t *testing.T) {
 	srv := httptest.NewServer(NewHandler(Deps{
 		Pool: pool, Store: store, Logger: slog.New(slog.NewTextHandler(io.Discard, nil)),
 		Metrics: m, MetricsToken: "s3cret",
-		Gauges: []metrics.Gauge{{Name: "runner_worker_capacity", Help: "x", Value: func() float64 { return 10 }}},
+		Gauges: []metrics.Gauge{
+			{Name: "runner_worker_capacity", Help: "x", Value: func() float64 { return 10 }},
+			{Name: "runner_build_info", Help: "x", Value: func() float64 { return 1 }, Labels: map[string]string{"version": "v1.2.3"}},
+		},
 	}))
 	defer srv.Close()
 
@@ -56,6 +59,7 @@ func TestMetrics(t *testing.T) {
 		`runner_job_duration_seconds_bucket{queue="emails",le="+Inf"} 2`,
 		`runner_job_duration_seconds_count{queue="emails"} 2`,
 		`runner_worker_capacity 10`,
+		`runner_build_info{version="v1.2.3"} 1`,
 		`runner_jobs{project="app",queue="emails",state="pending"} 2`,
 		`runner_jobs_scheduled{project="app",queue="emails"} 1`,
 		`# TYPE runner_queue_oldest_ready_seconds gauge`,

@@ -8,6 +8,7 @@ import (
 	"net/http"
 	"os"
 	"os/signal"
+	"runtime/debug"
 	"slices"
 	"strings"
 	"syscall"
@@ -32,12 +33,46 @@ import (
 	"github.com/viniengelage/runner/internal/worker"
 )
 
+// version is set at release build time (-ldflags "-X main.version=v1.2.3");
+// other builds report the commit Go stamped into the binary.
+var version = ""
+
+func buildVersion() string {
+	if version != "" {
+		return version
+	}
+	info, ok := debug.ReadBuildInfo()
+	if !ok {
+		return "dev"
+	}
+	rev, dirty := "", false
+	for _, s := range info.Settings {
+		switch s.Key {
+		case "vcs.revision":
+			rev = s.Value
+		case "vcs.modified":
+			dirty = s.Value == "true"
+		}
+	}
+	if len(rev) > 12 {
+		rev = rev[:12]
+	}
+	switch {
+	case rev == "":
+		return "dev"
+	case dirty:
+		return "dev-" + rev + "-dirty"
+	}
+	return "dev-" + rev
+}
+
 const usage = `usage: runner <command>
 
 commands:
   serve                        apply migrations, start the HTTP API and the workers
   migrate                      apply pending database migrations and exit
   health                       exit 0 if the local server answers /health (container healthcheck)
+  version                      print the version
   project create <slug> [name] [--endpoint URL]
                                create a project and print its API key
   project endpoint <slug> <url> set where the project's jobs are POSTed
@@ -76,8 +111,12 @@ func main() {
 }
 
 func run(ctx context.Context, args []string, logger *slog.Logger) error {
-	if args[0] == "health" {
+	switch args[0] {
+	case "health":
 		return health()
+	case "version", "--version", "-v":
+		fmt.Println(buildVersion())
+		return nil
 	}
 	cfg, err := config.Load()
 	if err != nil {
@@ -108,6 +147,7 @@ func serve(ctx context.Context, cfg config.Config, logger *slog.Logger) error {
 	}
 	defer pool.Close()
 
+	logger.Info("runner starting", "version", buildVersion(), "schema", cfg.Schema)
 	hub := notify.New(pool, cfg.Schema, logger)
 	store := queue.NewStore(pool).WithNotify(hub)
 	wake, _ := hub.Subscribe(notify.Ready)
@@ -135,6 +175,7 @@ func serve(ctx context.Context, cfg config.Config, logger *slog.Logger) error {
 		Metrics:     jobMetrics,
 		Gauges: []metrics.Gauge{
 			{Name: "runner_worker_busy", Help: "Jobs this instance is running now.", Value: func() float64 { return float64(workers.Busy()) }},
+			{Name: "runner_build_info", Help: "Always 1, labelled with the running version.", Value: func() float64 { return 1 }, Labels: map[string]string{"version": buildVersion()}},
 			{Name: "runner_worker_capacity", Help: "Jobs this instance can run at once (RUNNER_WORKER_CONCURRENCY).", Value: func() float64 { return float64(cfg.WorkerConcurrency) }},
 		},
 		MetricsToken: cfg.MetricsToken,

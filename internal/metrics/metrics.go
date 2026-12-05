@@ -69,6 +69,8 @@ func (m *Jobs) Observe(queue, outcome string, took time.Duration) {
 type Gauge struct {
 	Name, Help string
 	Value      func() float64
+	// Labels are constant for the process, like the version in build_info.
+	Labels map[string]string
 }
 
 // Write renders everything. Queue gauges come from the database; if it does
@@ -96,7 +98,15 @@ func Write(ctx context.Context, w io.Writer, m *Jobs, pool *pgxpool.Pool, gauges
 	}
 	for _, g := range gauges {
 		header(w, g.Name, "gauge", g.Help)
-		fmt.Fprintf(w, "%s %g\n", g.Name, g.Value())
+		var labels []string
+		for _, k := range slices.Sorted(maps.Keys(g.Labels)) {
+			labels = append(labels, k+"="+quote(g.Labels[k]))
+		}
+		if len(labels) > 0 {
+			fmt.Fprintf(w, "%s{%s} %g\n", g.Name, strings.Join(labels, ","), g.Value())
+		} else {
+			fmt.Fprintf(w, "%s %g\n", g.Name, g.Value())
+		}
 	}
 	if pool == nil {
 		return nil

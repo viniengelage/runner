@@ -1,16 +1,39 @@
 {
   "name": "runner-sdk",
   "version": "0.1.0",
-  "description": "TypeScript client and request handler for the runner job queue (name is provisional)",
-  "type": "module",
+  "description": "TypeScript client and request handler for runner, a job queue on Postgres",
+  "keywords": [
+    "job queue",
+    "postgres",
+    "background jobs",
+    "pg-boss",
+    "cron"
+  ],
   "license": "MIT",
+  "type": "module",
+  "main": "./dist/index.js",
+  "types": "./dist/index.d.ts",
   "exports": {
-    ".": "./src/index.ts"
+    ".": {
+      "types": "./dist/index.d.ts",
+      "import": "./dist/index.js"
+    }
   },
-  "files": ["src"],
+  "files": [
+    "dist",
+    "src",
+    "README.md",
+    "LICENSE"
+  ],
+  "sideEffects": false,
+  "engines": {
+    "node": ">=20"
+  },
   "scripts": {
+    "build": "rm -rf dist && tsc -p tsconfig.build.json",
     "test": "bun test",
-    "typecheck": "tsc --noEmit"
+    "typecheck": "tsc --noEmit",
+    "prepublishOnly": "bun run typecheck && bun test && bun run build"
   },
   "devDependencies": {
     "@types/bun": "latest",
