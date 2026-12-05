@@ -12,6 +12,7 @@ O objetivo não é ensinar Go linha por linha. É entender **por que** cada peç
 4. **Capítulos 7 a 11**: cada parte construída, com código comentado e os experimentos que provam cada decisão.
 5. **Capítulo 12**: o que ainda está quebrado de propósito, ponte para as próximas fases.
 6. **Capítulos 13 a 15**: exercícios, glossário e referência rápida.
+7. **Capítulo 16**: desempenho. O benchmark contra outras ferramentas, para onde vai o tempo, e um plano passo a passo para melhorar os números, com o que estudar em cada passo.
 
 ## Convenções
 

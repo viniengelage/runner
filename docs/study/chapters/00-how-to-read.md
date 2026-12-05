@@ -12,6 +12,7 @@ The goal is not to teach Go line by line. It is to understand **why** each piece
 4. **Chapters 7 to 11**: each part that was built, with annotated code and the experiments that prove each decision.
 5. **Chapter 12**: what is still broken on purpose, a bridge to the next phases.
 6. **Chapters 13 to 15**: exercises, glossary and quick reference.
+7. **Chapter 16**: performance. The benchmark against other tools, where the time goes, and a step by step plan to improve the numbers, with what to study for each step.
 
 ## Conventions
 

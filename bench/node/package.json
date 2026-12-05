@@ -1,0 +1,11 @@
+{
+  "name": "runner-bench",
+  "private": true,
+  "type": "module",
+  "dependencies": {
+    "bullmq": "6.7.12",
+    "graphile-worker": "0.18.1",
+    "ioredis": "6.1.1",
+    "pg-boss": "12.41.0"
+  }
+}
