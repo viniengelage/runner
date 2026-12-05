@@ -1,7 +1,5 @@
 # runner
 
-> Nome provisório.
-
 Um executor de jobs em segundo plano, self-hosted, inspirado no trigger.dev, em escala menor: filas, retries, idempotência, tarefas agendadas e um dashboard para acompanhar tudo. Um binário em Go e um Postgres.
 
 Também é um laboratório de estudo: cada decisão está em [`docs/decisions`](docs/decisions) e cada fase tem notas em [`docs/notes`](docs/notes). Veja o [roadmap](docs/roadmap.md).
@@ -17,6 +15,14 @@ open http://localhost:8080   # painel
 make test    # testes (com -race)
 make psql    # shell no schema do runner
 ```
+
+## Instalar
+
+- **Docker:** `ghcr.io/viniengelage/runner:<versão>` (linux amd64 e arm64), com `DATABASE_URL` apontando para um Postgres.
+- **Binário:** baixe o `.tar.gz` da sua plataforma na página de releases do GitHub; `runner version` confirma a versão.
+- **SDK:** `npm install runner-sdk` (ou `bun add runner-sdk`).
+
+Como publicar uma versão: `docs/release.md`.
 
 ## Usando
 

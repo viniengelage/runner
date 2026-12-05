@@ -1,7 +1,5 @@
 # runner-sdk (TypeScript)
 
-> Nome provisório, como o do runner.
-
 Cliente e handler para o [runner](../../README.md). Implementa o [protocolo](../../docs/protocol.md); qualquer linguagem pode fazer o mesmo sem SDK.
 
 Funciona em Bun, Node 18+, Deno e runtimes de borda (Cloudflare Workers): só usa Fetch API e Web Crypto, sem dependências.
