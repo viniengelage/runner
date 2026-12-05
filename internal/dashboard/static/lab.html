@@ -1,0 +1,522 @@
+<!doctype html>
+<html lang="pt-BR">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>runner · painel</title>
+<style>
+:root {
+  --bg: #0b0d10; --panel: #12161b; --panel2: #181d24; --line: #232a33;
+  --text: #e6e9ee; --muted: #8a94a3; --dim: #5b6573;
+  --pending: #9ca3af; --running: #4f8cff; --completed: #2fbf71; --failed: #f05252; --warn: #f5a524; --retrying: #f5a524; --cancelled: #6b7280;
+  --r: 10px;
+}
+* { box-sizing: border-box; }
+body { margin: 0; background: var(--bg); color: var(--text); font: 14px/1.45 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; }
+.mono, code, pre, input[type=number] { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; }
+code { background: var(--panel2); padding: 1px 5px; border-radius: 4px; font-size: 12px; }
+header { display: flex; align-items: center; gap: 24px; padding: 12px 24px; border-bottom: 1px solid var(--line); position: sticky; top: 0; background: rgba(11,13,16,.92); backdrop-filter: blur(6px); z-index: 5; }
+.brand { font-weight: 650; } .brand span { color: var(--muted); font-weight: 400; }
+nav { display: flex; gap: 4px; }
+nav button { background: none; border: 0; color: var(--muted); padding: 6px 12px; border-radius: 8px; cursor: pointer; font: inherit; }
+nav button.active { background: var(--panel2); color: var(--text); }
+.self { margin-left: auto; color: var(--muted); font-size: 12px; display: flex; gap: 8px; align-items: center; }
+.dot { width: 8px; height: 8px; border-radius: 50%; background: var(--completed); display: inline-block; }
+.dot.off { background: var(--failed); }
+.banner { padding: 7px 24px; font-size: 12px; color: var(--warn); background: rgba(245,165,36,.06); border-bottom: 1px solid var(--line); }
+main { padding: 20px 24px 48px; display: grid; gap: 16px; max-width: 1500px; margin: 0 auto; }
+main[hidden] { display: none; }
+.panel { background: var(--panel); border: 1px solid var(--line); border-radius: var(--r); padding: 16px; min-width: 0; }
+.panel h2 { margin: 0; font-size: 12px; font-weight: 600; text-transform: uppercase; letter-spacing: .7px; color: var(--muted); }
+.hint { color: var(--dim); font-size: 12px; margin: 4px 0 12px; }
+.row { display: flex; align-items: center; gap: 8px; }
+.spread { display: flex; align-items: baseline; justify-content: space-between; gap: 12px; }
+
+.stats { display: grid; grid-template-columns: repeat(5, minmax(0,1fr)) minmax(0,2fr); gap: 16px; }
+.stat .v { font-size: 30px; font-weight: 600; font-variant-numeric: tabular-nums; margin-top: 2px; }
+.stat .v small { font-size: 14px; color: var(--muted); font-weight: 400; }
+.stat .l { color: var(--muted); font-size: 12px; display: flex; align-items: center; gap: 6px; }
+.sw { width: 8px; height: 8px; border-radius: 2px; display: inline-block; }
+.limit { height: 4px; background: var(--panel2); border-radius: 2px; margin-top: 8px; overflow: hidden; }
+.limit i { display: block; height: 100%; background: var(--running); transition: width .3s; }
+
+.grid { display: grid; grid-template-columns: 340px minmax(0,1fr); gap: 16px; align-items: start; }
+label { display: grid; gap: 4px; font-size: 12px; color: var(--muted); }
+input, select { background: var(--bg); border: 1px solid var(--line); color: var(--text); border-radius: 7px; padding: 7px 9px; font: inherit; width: 100%; min-width: 0; }
+input:focus, select:focus { outline: none; border-color: var(--running); }
+.fields { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; margin: 12px 0; }
+.fields .full { grid-column: 1 / -1; }
+button.btn { background: var(--running); color: white; border: 0; border-radius: 7px; padding: 8px 14px; font: inherit; font-weight: 550; cursor: pointer; }
+button.btn:disabled { opacity: .5; cursor: default; }
+button.ghost { background: var(--panel2); color: var(--text); border: 1px solid var(--line); border-radius: 7px; padding: 6px 10px; font: inherit; font-size: 12px; cursor: pointer; }
+button.ghost:hover { border-color: var(--dim); }
+.presets { display: flex; flex-wrap: wrap; gap: 6px; }
+.msg { font-size: 12px; margin-top: 8px; min-height: 18px; color: var(--muted); }
+.msg.err { color: var(--failed); }
+.key { background: var(--bg); border: 1px dashed var(--warn); padding: 8px; border-radius: 7px; font-size: 12px; word-break: break-all; margin-top: 8px; }
+.observe { margin: 14px 0 0; padding: 12px 12px 12px 28px; background: var(--panel2); border-radius: 8px; font-size: 12.5px; color: var(--muted); }
+.observe li { margin: 4px 0; }
+.observe b { color: var(--text); font-weight: 550; }
+
+svg text { fill: var(--dim); font: 10px ui-monospace, Menlo, monospace; }
+svg .wlabel { fill: var(--muted); font-size: 11px; }
+svg .grid-l { stroke: var(--line); }
+svg .now-l { stroke: var(--warn); stroke-dasharray: 2 3; }
+.bar { cursor: pointer; }
+.bar.pending { fill: var(--pending); } .bar.running { fill: var(--running); }
+.bar.completed { fill: var(--completed); } .bar.failed { fill: var(--failed); }
+.bar.running { animation: pulse 1.2s ease-in-out infinite; }
+@keyframes pulse { 50% { opacity: .55; } }
+.legend { display: flex; gap: 14px; font-size: 12px; color: var(--muted); }
+.legend span { display: flex; align-items: center; gap: 6px; }
+.empty { color: var(--dim); text-align: center; padding: 40px 0; font-size: 13px; }
+
+.chips { display: flex; gap: 4px; }
+.chips button { background: none; border: 1px solid var(--line); color: var(--muted); border-radius: 999px; padding: 3px 10px; font: inherit; font-size: 12px; cursor: pointer; }
+.chips button.active { color: var(--text); border-color: var(--dim); background: var(--panel2); }
+table { width: 100%; border-collapse: collapse; font-size: 13px; }
+th { text-align: left; color: var(--dim); font-weight: 500; font-size: 11px; text-transform: uppercase; letter-spacing: .5px; padding: 6px 8px; border-bottom: 1px solid var(--line); }
+td { padding: 7px 8px; border-bottom: 1px solid var(--line); white-space: nowrap; }
+tbody tr { cursor: pointer; } tbody tr:hover { background: var(--panel2); }
+td.num { font-variant-numeric: tabular-nums; text-align: right; }
+.pill { display: inline-flex; align-items: center; gap: 6px; font-size: 12px; padding: 2px 8px; border-radius: 999px; background: var(--panel2); }
+.pill::before { content: ""; width: 6px; height: 6px; border-radius: 50%; background: currentColor; }
+.pill.pending { color: var(--pending); } .pill.running { color: var(--running); }
+.pill.completed { color: var(--completed); } .pill.failed { color: var(--failed); }
+.pill.cancelled { color: var(--cancelled); } .pill.retrying { color: var(--retrying); }
+.attempts td { padding: 3px 8px 3px 0; font-size: 12px; vertical-align: top; }
+.actions { display: flex; gap: 8px; margin: 12px 0; }
+
+.drawer { position: fixed; top: 0; right: 0; bottom: 0; width: min(520px, 100vw); background: var(--panel); border-left: 1px solid var(--line); padding: 20px; overflow: auto; transform: translateX(100%); transition: transform .2s; z-index: 10; box-shadow: -20px 0 40px rgba(0,0,0,.4); }
+.drawer.open { transform: none; }
+.drawer h3 { margin: 0; font-size: 15px; }
+dl { display: grid; grid-template-columns: 130px 1fr; gap: 6px 12px; font-size: 13px; margin: 16px 0; }
+dt { color: var(--muted); } dd { margin: 0; word-break: break-all; }
+pre { background: var(--bg); border: 1px solid var(--line); border-radius: 8px; padding: 12px; font-size: 12px; overflow: auto; margin: 6px 0 16px; }
+.err-box { background: rgba(240,82,82,.08); border: 1px solid rgba(240,82,82,.3); color: #ffb4b4; border-radius: 8px; padding: 10px; font-size: 12px; margin-bottom: 16px; }
+.life { display: flex; height: 26px; border-radius: 6px; overflow: hidden; margin: 8px 0 4px; font-size: 11px; }
+.life div { display: flex; align-items: center; justify-content: center; color: white; min-width: 2px; white-space: nowrap; overflow: hidden; }
+
+.lab-controls { display: flex; gap: 12px; align-items: end; flex-wrap: wrap; }
+.lab-controls label { width: 120px; }
+.results td.bad { color: var(--failed); font-weight: 600; }
+.results td.good { color: var(--completed); }
+.strategy { display: grid; gap: 6px; }
+.strategy p { margin: 0; color: var(--muted); font-size: 13px; max-width: 900px; }
+.strategy .stitle { font-weight: 600; font-size: 14px; }
+.ev.ok { fill: var(--completed); } .ev.dup { fill: var(--failed); } .ev.empty { fill: var(--dim); } .ev.error { fill: var(--warn); }
+.ev.wait { opacity: .3; }
+</style>
+</head>
+<body>
+<header>
+  <div class="brand">runner <span>· painel de laboratório</span></div>
+  <nav>
+    <button data-tab="live" class="active">Ao vivo</button>
+    <button data-tab="lab">Laboratório</button>
+  </nav>
+  <div class="self"><span class="dot" id="online"></span><span id="self">conectando…</span></div>
+</header>
+<div class="banner">Interface temporária e sem autenticação: use só em rede local. O dashboard definitivo vem na fase 9.</div>
+
+<main id="tab-live">
+  <section class="stats">
+    <div class="panel stat"><div class="l"><i class="sw" style="background:var(--pending)"></i>Na fila</div><div class="v" id="c-pending">–</div></div>
+    <div class="panel stat"><div class="l"><i class="sw" style="background:var(--retrying)"></i>Aguardando retry</div><div class="v" id="c-retrying">–</div></div>
+    <div class="panel stat"><div class="l"><i class="sw" style="background:var(--running)"></i>Rodando</div><div class="v" id="c-running">–</div><div class="limit"><i id="c-limit" style="width:0"></i></div></div>
+    <div class="panel stat"><div class="l"><i class="sw" style="background:var(--completed)"></i>Concluídos</div><div class="v" id="c-completed">–</div></div>
+    <div class="panel stat"><div class="l"><i class="sw" style="background:var(--failed)"></i>Falharam</div><div class="v" id="c-failed">–</div></div>
+    <div class="panel stat">
+      <div class="spread"><div class="l">Vazão · último minuto</div><div class="l mono" id="rate"></div></div>
+      <svg id="throughput" width="100%" height="56" preserveAspectRatio="none"></svg>
+    </div>
+  </section>
+
+  <section class="grid">
+    <aside class="panel">
+      <h2>Disparar carga</h2>
+      <p class="hint">Os jobs são executados pelo handler simulado: dormem pelo tempo sorteado e podem falhar ou dar panic. Metade das falhas é passageira e o retry resolve; a outra metade esgota as 3 tentativas.</p>
+      <div class="presets">
+        <button class="ghost" data-preset="burst">Rajada · 200 rápidos</button>
+        <button class="ghost" data-preset="slow">30 lentos · 3–6s</button>
+        <button class="ghost" data-preset="flaky">Metade falha</button>
+        <button class="ghost" data-preset="panic">1 panic</button>
+      </div>
+      <div class="fields">
+        <label class="full">Projeto
+          <div class="row"><select id="f-project"></select><button class="ghost" id="new-project" title="Criar projeto">+</button></div>
+        </label>
+        <div class="full row" id="new-project-row" hidden><input id="f-slug" placeholder="slug-do-projeto"><button class="ghost" id="create-project">Criar</button></div>
+        <label>Fila<input id="f-queue" value="default"></label>
+        <label>Quantidade<input id="f-count" type="number" min="1" max="5000" value="100"></label>
+        <label>Duração mín (ms)<input id="f-min" type="number" min="0" value="100"></label>
+        <label>Duração máx (ms)<input id="f-max" type="number" min="0" value="600"></label>
+        <label>Falham (%)<input id="f-fail" type="number" min="0" max="100" value="10"></label>
+        <label>Panic (%)<input id="f-panic" type="number" min="0" max="100" value="0"></label>
+      </div>
+      <div class="row"><button class="btn" id="enqueue">Enfileirar</button><button class="ghost" id="purge" title="Apaga concluídos e falhos">Limpar finalizados</button></div>
+      <div class="msg" id="form-msg"></div>
+      <div id="key-box"></div>
+      <ul class="observe">
+        <li><b>Rodando</b> nunca passa de <span class="mono" id="obs-conc">N</span> por instância: é o semáforo do pool (um channel com essa capacidade).</li>
+        <li>Na timeline, cada faixa de um worker é um <b>slot</b>. Quando um job termina, outro começa quase no mesmo instante: o loop é acordado pelo channel <code>freed</code>, sem esperar o poll.</li>
+        <li>Jobs lentos ocupam os slots e <b>Na fila</b> cresce: é a fila absorvendo a diferença entre chegada e capacidade.</li>
+        <li>Um <b>panic</b> vira falha com <code>panic: …</code>, e os outros jobs seguem rodando.</li>
+        <li>Suba outra instância (<code>RUNNER_HTTP_ADDR=:8081 make dev</code>) e veja dois workers dividindo a fila sem repetir jobs.</li>
+      </ul>
+    </aside>
+
+    <section class="panel">
+      <div class="spread">
+        <h2>Timeline dos workers</h2>
+        <div class="row">
+          <div class="legend"><span><i class="sw" style="background:var(--running)"></i>rodando</span><span><i class="sw" style="background:var(--completed)"></i>concluído</span><span><i class="sw" style="background:var(--failed)"></i>falhou</span></div>
+          <select id="window" style="width:auto"><option value="15">15s</option><option value="30" selected>30s</option><option value="60">60s</option><option value="120">2min</option></select>
+        </div>
+      </div>
+      <p class="hint">Uma faixa por slot ocupado. Clique numa barra para ver o job.</p>
+      <div id="timeline"></div>
+    </section>
+  </section>
+
+  <section class="panel">
+    <div class="spread">
+      <h2>Jobs recentes</h2>
+      <div class="chips" id="filters">
+        <button data-state="" class="active">todos</button>
+        <button data-state="pending">na fila</button>
+        <button data-state="running">rodando</button>
+        <button data-state="completed">concluídos</button>
+        <button data-state="failed">falharam</button>
+      </div>
+    </div>
+    <div style="overflow:auto;margin-top:10px">
+      <table>
+        <thead><tr><th>id</th><th>estado</th><th>projeto</th><th>fila</th><th>worker</th><th class="num">tentativas</th><th class="num">esperou</th><th class="num">executou</th><th>criado</th></tr></thead>
+        <tbody id="jobs"></tbody>
+      </table>
+    </div>
+  </section>
+</main>
+
+<main id="tab-lab" hidden>
+  <section class="panel">
+    <h2>Experimento: como pegar um job da fila</h2>
+    <p class="hint">Vários workers esvaziam a mesma fila usando três estratégias. Roda num schema temporário, sem tocar nos seus jobs. A latência simula a ida e volta até o banco dentro de cada claim.</p>
+    <div class="lab-controls">
+      <label>Jobs<input id="l-jobs" type="number" value="300" min="1" max="2000"></label>
+      <label>Workers<input id="l-workers" type="number" value="8" min="1" max="32"></label>
+      <label>Lote por claim<input id="l-batch" type="number" value="5" min="1" max="100"></label>
+      <label>Latência (ms)<input id="l-latency" type="number" value="10" min="0" max="200"></label>
+      <button class="btn" id="run-lab">Rodar experimento</button>
+      <span class="msg" id="lab-msg"></span>
+    </div>
+  </section>
+  <section id="lab-results"></section>
+</main>
+
+<aside class="drawer" id="drawer"></aside>
+
+<script>
+const $ = (s) => document.querySelector(s);
+const $$ = (s) => [...document.querySelectorAll(s)];
+const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]);
+
+async function api(path, opts = {}) {
+  const res = await fetch(path, { headers: { 'Content-Type': 'application/json' }, ...opts });
+  const body = await res.json().catch(() => ({}));
+  if (!res.ok) throw new Error(body?.error?.message || res.statusText);
+  return body;
+}
+const post = (path, body) => api(path, { method: 'POST', body: JSON.stringify(body ?? {}) });
+
+const state = { tab: 'live', offset: 0, concurrency: 10, filter: '', windowS: 30, timeline: [], openJob: null };
+const serverNow = () => Date.now() + state.offset;
+const shortId = (id) => id.slice(-8);
+const shortWorker = (w) => (w ? w.split('-').slice(-2).join('-') : '–');
+const ms = (a, b) => (a && b ? Date.parse(b) - Date.parse(a) : null);
+const fmtMs = (v) => (v == null ? '–' : v < 1000 ? `${Math.round(v)}ms` : `${(v / 1000).toFixed(v < 10000 ? 2 : 1)}s`);
+const ago = (t) => { const s = Math.max(0, (serverNow() - Date.parse(t)) / 1000); return s < 60 ? `${Math.floor(s)}s atrás` : s < 3600 ? `${Math.floor(s / 60)}min atrás` : `${Math.floor(s / 3600)}h atrás`; };
+const STATE_PT = { pending: 'na fila', running: 'rodando', completed: 'concluído', failed: 'falhou', cancelled: 'cancelado', retrying: 'aguardando retry' };
+// A pending job that already ran is waiting for its next attempt.
+const shownState = (j) => (j.state === 'pending' && j.attempts > 0 ? 'retrying' : j.state);
+
+// ---------- tabs ----------
+$$('nav button').forEach((b) => b.addEventListener('click', () => {
+  state.tab = b.dataset.tab;
+  $$('nav button').forEach((x) => x.classList.toggle('active', x === b));
+  $('#tab-live').hidden = state.tab !== 'live';
+  $('#tab-lab').hidden = state.tab !== 'lab';
+}));
+
+// ---------- live polling ----------
+async function tick() {
+  try {
+    const [ov, tl, jobs] = await Promise.all([
+      api('/api/overview'),
+      api(`/api/timeline?seconds=${state.windowS}`),
+      api(`/api/jobs?limit=60&state=${state.filter}`),
+    ]);
+    state.offset = Date.parse(ov.overview.now) - Date.now();
+    state.concurrency = ov.self.concurrency;
+    state.timeline = tl;
+    $('#online').classList.remove('off');
+    $('#self').textContent = `worker ${shortWorker(ov.self.worker)} · concorrência ${ov.self.concurrency}`;
+    $('#obs-conc').textContent = ov.self.concurrency;
+    renderStats(ov.overview);
+    renderTimeline();
+    renderJobs(jobs);
+    if (state.openJob) refreshDrawer();
+  } catch (e) {
+    $('#online').classList.add('off');
+    $('#self').textContent = 'sem conexão com o runner';
+  }
+}
+setInterval(() => { if (!document.hidden && state.tab === 'live') tick(); }, 1000);
+
+function renderStats(o) {
+  for (const k of ['pending', 'retrying', 'completed', 'failed']) $(`#c-${k}`).textContent = o.counts[k].toLocaleString('pt-BR');
+  const workers = Math.max(1, o.workers.filter((w) => w.running > 0 || w.finished_last_minute > 0).length);
+  const limit = state.concurrency * workers;
+  $('#c-running').innerHTML = `${o.counts.running} <small>/ ${limit}</small>`;
+  $('#c-limit').style.width = `${Math.min(100, (o.counts.running / limit) * 100)}%`;
+
+  const svg = $('#throughput');
+  const W = svg.clientWidth || 400, H = 56;
+  const max = Math.max(1, ...o.throughput.map((b) => b.completed + b.failed));
+  const bw = W / o.throughput.length;
+  let out = '';
+  o.throughput.forEach((b, i) => {
+    const hc = (b.completed / max) * (H - 2), hf = (b.failed / max) * (H - 2);
+    out += `<rect x="${i * bw + 1}" y="${H - hc}" width="${Math.max(1, bw - 2)}" height="${hc}" fill="var(--completed)"><title>${b.completed} concluídos, ${b.failed} falhas</title></rect>`;
+    out += `<rect x="${i * bw + 1}" y="${H - hc - hf}" width="${Math.max(1, bw - 2)}" height="${hf}" fill="var(--failed)"/>`;
+  });
+  svg.setAttribute('viewBox', `0 0 ${W} ${H}`);
+  svg.innerHTML = out;
+  const last10 = o.throughput.slice(-10).reduce((s, b) => s + b.completed + b.failed, 0) / 10;
+  $('#rate').textContent = `${last10.toFixed(1)} jobs/s`;
+}
+
+// Each worker gets as many lanes as jobs it ran at the same time: a job goes to
+// the first lane that is free when it starts. The lane count is the slot usage.
+function renderTimeline() {
+  const el = $('#timeline');
+  const items = state.timeline;
+  if (!items.length) {
+    el.innerHTML = `<div class="empty">Nenhum job nos últimos ${state.windowS}s. Dispare uma carga ao lado.</div>`;
+    return;
+  }
+  const now = serverNow(), t0 = now - state.windowS * 1000;
+  const byWorker = new Map();
+  for (const it of items) {
+    if (!byWorker.has(it.worker)) byWorker.set(it.worker, []);
+    byWorker.get(it.worker).push(it);
+  }
+  const W = el.clientWidth, LABEL = 150, plotW = W - LABEL - 10;
+  const x = (t) => LABEL + ((t - t0) / (now - t0)) * plotW;
+  const laneH = 8, laneGap = 2, groupGap = 18, top = 18;
+
+  let y = top, bars = '', labels = '';
+  for (const [worker, list] of [...byWorker.entries()].sort()) {
+    const lanes = [];
+    for (const it of list) {
+      const s = Date.parse(it.started_at), e = it.finished_at ? Date.parse(it.finished_at) : now;
+      let lane = lanes.findIndex((end) => end <= s);
+      if (lane === -1) { lane = lanes.length; lanes.push(e); } else lanes[lane] = e;
+      if (e < t0) continue;
+      const x1 = x(Math.max(s, t0)), x2 = x(e);
+      bars += `<rect class="bar ${it.state}" data-id="${it.id}" x="${x1}" y="${y + lane * (laneH + laneGap)}" width="${Math.max(1.5, x2 - x1)}" height="${laneH}" rx="1.5"><title>${shortId(it.id)} · ${STATE_PT[it.state]} · ${fmtMs(e - s)}</title></rect>`;
+    }
+    const running = list.filter((i) => i.state === 'running').length;
+    const h = Math.max(1, lanes.length) * (laneH + laneGap);
+    labels += `<text class="wlabel" x="0" y="${y + 10}">${esc(shortWorker(worker))}</text><text x="0" y="${y + 24}">${running} rodando · ${lanes.length} slots</text>`;
+    y += Math.max(h, 30) + groupGap;
+  }
+  let grid = '';
+  const step = state.windowS <= 30 ? 5 : state.windowS <= 60 ? 10 : 30;
+  for (let s = 0; s <= state.windowS; s += step) {
+    const gx = x(now - s * 1000);
+    grid += `<line class="grid-l" x1="${gx}" x2="${gx}" y1="${top - 4}" y2="${y - groupGap + 4}"/><text x="${gx}" y="10" text-anchor="middle">${s ? `-${s}s` : 'agora'}</text>`;
+  }
+  el.innerHTML = `<svg width="${W}" height="${y}">${grid}${labels}${bars}</svg>`;
+}
+$('#timeline').addEventListener('click', (e) => { const id = e.target.dataset?.id; if (id) openJob(id); });
+$('#window').addEventListener('change', (e) => { state.windowS = +e.target.value; tick(); });
+window.addEventListener('resize', renderTimeline);
+
+function renderJobs(jobs) {
+  $('#jobs').innerHTML = jobs.length ? jobs.map((j) => `
+    <tr data-id="${j.id}">
+      <td class="mono">${shortId(j.id)}</td>
+      <td><span class="pill ${shownState(j)}">${STATE_PT[shownState(j)]}</span></td>
+      <td>${esc(j.project_slug)}</td>
+      <td class="mono">${esc(j.queue)}</td>
+      <td class="mono">${esc(shortWorker(j.worker))}</td>
+      <td class="num">${j.attempts}</td>
+      <td class="num">${fmtMs(ms(j.created_at, j.started_at))}</td>
+      <td class="num">${fmtMs(ms(j.started_at, j.finished_at))}</td>
+      <td>${ago(j.created_at)}</td>
+    </tr>`).join('') : `<tr><td colspan="9" class="empty">Nenhum job.</td></tr>`;
+}
+$('#jobs').addEventListener('click', (e) => { const tr = e.target.closest('tr[data-id]'); if (tr) openJob(tr.dataset.id); });
+$$('#filters button').forEach((b) => b.addEventListener('click', () => {
+  state.filter = b.dataset.state;
+  $$('#filters button').forEach((x) => x.classList.toggle('active', x === b));
+  tick();
+}));
+
+// ---------- job drawer ----------
+async function openJob(id) { state.openJob = id; await refreshDrawer(); $('#drawer').classList.add('open'); }
+function closeJob() { state.openJob = null; $('#drawer').classList.remove('open'); }
+document.addEventListener('keydown', (e) => { if (e.key === 'Escape') closeJob(); });
+
+async function refreshDrawer() {
+  let j;
+  try { j = await api(`/api/jobs/${state.openJob}`); } catch { return; }
+  const waited = ms(j.created_at, j.started_at ?? (j.state === 'pending' ? new Date(serverNow()).toISOString() : null));
+  const ran = ms(j.started_at, j.finished_at ?? (j.state === 'running' ? new Date(serverNow()).toISOString() : null));
+  const total = (waited ?? 0) + (ran ?? 0) || 1;
+  $('#drawer').innerHTML = `
+    <div class="spread"><h3 class="mono">${shortId(j.id)}</h3><button class="ghost" onclick="closeJob()">fechar ✕</button></div>
+    <dl>
+      <dt>estado</dt><dd><span class="pill ${shownState(j)}">${STATE_PT[shownState(j)]}</span>${shownState(j) === 'retrying' ? ` em ${fmtMs(Math.max(0, Date.parse(j.run_at) - serverNow()))}` : ''}</dd>
+      <dt>id</dt><dd class="mono">${j.id}</dd>
+      <dt>projeto</dt><dd>${esc(j.project_slug)}</dd>
+      <dt>fila</dt><dd class="mono">${esc(j.queue)}</dd>
+      <dt>worker</dt><dd class="mono">${esc(j.worker ?? '–')}</dd>
+      <dt>tentativas</dt><dd>${j.attempts} de ${j.max_attempts}</dd>
+      ${j.state === 'running' && j.lease_until ? `<dt>lease</dt><dd>vence em ${fmtMs(Math.max(0, Date.parse(j.lease_until) - serverNow()))} <span class="hint">(renovado pelo heartbeat)</span></dd>` : ''}
+      <dt>criado</dt><dd>${new Date(j.created_at).toLocaleTimeString('pt-BR')} (${ago(j.created_at)})</dd>
+    </dl>
+    <h2>Ciclo de vida</h2>
+    <div class="life">
+      ${waited != null ? `<div style="flex:${waited / total};background:#3a4250" title="esperou na fila">${fmtMs(waited)}</div>` : ''}
+      ${ran != null ? `<div style="flex:${ran / total};background:var(--${j.state === 'failed' ? 'failed' : j.state === 'running' ? 'running' : 'completed'})" title="executando">${fmtMs(ran)}</div>` : ''}
+    </div>
+    <p class="hint">Cinza: tempo na fila, de <code>created_at</code> até um worker fazer o claim. Cor: tempo executando, até <code>finished_at</code>.</p>
+    <div class="actions">
+      ${['pending', 'running'].includes(j.state) ? `<button class="ghost" onclick="jobAction('cancel')">Cancelar</button>` : ''}
+      ${['failed', 'cancelled'].includes(j.state) ? `<button class="ghost" onclick="jobAction('retry')">Tentar de novo</button>` : ''}
+    </div>
+    ${j.history?.length ? `<h2>Tentativas</h2><table class="attempts">${j.history.map((a) => `<tr>
+      <td>#${a.attempt}</td><td><span class="pill ${a.outcome}">${STATE_PT[a.outcome]}</span></td>
+      <td>${fmtMs(ms(a.started_at, a.finished_at))}</td><td class="mono">${esc(a.error ?? '')}</td></tr>`).join('')}</table>` : ''}
+    ${j.last_error ? `<h2>Erro</h2><div class="err-box mono">${esc(j.last_error)}</div>` : ''}
+    <h2>Payload</h2><pre>${esc(JSON.stringify(j.payload, null, 2))}</pre>
+    <h2>Linha no banco</h2><pre>${esc(JSON.stringify(j, null, 2))}</pre>`;
+}
+
+async function jobAction(op) {
+  try { await post(`/api/jobs/${state.openJob}/${op}`); await refreshDrawer(); tick(); } catch (e) { alertBox(e.message); }
+}
+function alertBox(text) { const d = $('#drawer'); d.insertAdjacentHTML('afterbegin', `<div class="msg err">${esc(text)}</div>`); }
+
+// ---------- enqueue form ----------
+const PRESETS = {
+  burst: { count: 200, min: 50, max: 300, fail: 5, panic: 0 },
+  slow: { count: 30, min: 3000, max: 6000, fail: 0, panic: 0 },
+  flaky: { count: 40, min: 200, max: 800, fail: 50, panic: 0 },
+  panic: { count: 1, min: 100, max: 100, fail: 0, panic: 100 },
+};
+$$('[data-preset]').forEach((b) => b.addEventListener('click', () => {
+  const p = PRESETS[b.dataset.preset];
+  $('#f-count').value = p.count; $('#f-min').value = p.min; $('#f-max').value = p.max;
+  $('#f-fail').value = p.fail; $('#f-panic').value = p.panic;
+}));
+
+function say(text, err = false) { const m = $('#form-msg'); m.textContent = text; m.classList.toggle('err', err); }
+
+async function loadProjects(select) {
+  let list = await api('/api/projects');
+  if (!list.length) { await post('/api/projects', { slug: 'playground', name: 'Playground', endpoint_url: 'simulate://' }); list = await api('/api/projects'); }
+  $('#f-project').innerHTML = list.map((p) => `<option value="${p.id}">${esc(p.slug)} · ${p.jobs} jobs</option>`).join('');
+  if (select) $('#f-project').value = select;
+}
+$('#new-project').addEventListener('click', () => { $('#new-project-row').hidden = !$('#new-project-row').hidden; $('#f-slug').focus(); });
+$('#create-project').addEventListener('click', async () => {
+  try {
+    const r = await post('/api/projects', { slug: $('#f-slug').value.trim(), endpoint_url: 'simulate://' });
+    await loadProjects(r.project.id);
+    $('#new-project-row').hidden = true; $('#f-slug').value = '';
+    $('#key-box').innerHTML = `<div class="key"><b>API key de ${esc(r.project.slug)}</b> (mostrada só agora, para usar em <code>/v1/jobs</code>):<br><span class="mono">${esc(r.api_key)}</span></div>`;
+  } catch (e) { say(e.message, true); }
+});
+
+$('#enqueue').addEventListener('click', async () => {
+  const btn = $('#enqueue'); btn.disabled = true;
+  try {
+    const r = await post('/api/jobs/batch', {
+      project_id: $('#f-project').value, queue: $('#f-queue').value.trim(),
+      count: +$('#f-count').value, sleep_min_ms: +$('#f-min').value, sleep_max_ms: +$('#f-max').value,
+      fail_pct: +$('#f-fail').value, panic_pct: +$('#f-panic').value,
+    });
+    say(`${r.enqueued} jobs enfileirados.`);
+    tick();
+  } catch (e) { say(e.message, true); } finally { btn.disabled = false; }
+});
+$('#purge').addEventListener('click', async () => {
+  try { const r = await post('/api/jobs/purge'); say(`${r.deleted} jobs finalizados apagados.`); loadProjects($('#f-project').value); tick(); } catch (e) { say(e.message, true); }
+});
+
+// ---------- lab ----------
+const EXPLAIN = {
+  naive: 'Lê com <code>SELECT</code> e marca com <code>UPDATE</code> em dois comandos. Entre eles, outros workers leem as mesmas linhas: cada barra <b style="color:var(--failed)">vermelha</b> é um claim que pegou jobs que outro worker já tinha. Às vezes o Postgres ainda acusa deadlock (laranja).',
+  for_update: '<code>FOR UPDATE</code> trava as linhas lidas até o commit. Acabam as duplicatas, mas todos tentam as mesmas primeiras linhas e esperam quem chegou antes. Repare na parte <b>clara</b> das barras: é tempo esperando lock. O trabalho anda em fila indiana.',
+  skip_locked: 'Com <code>SKIP LOCKED</code>, quem encontra uma linha travada pula para a próxima. Cada worker pega um lote diferente, em paralelo: barras curtas, sem espera e sem duplicatas. É o que o runner usa.',
+};
+
+function niceStep(max, target = 8) {
+  const raw = max / target, p = 10 ** Math.floor(Math.log10(raw));
+  return [1, 2, 5, 10].map((m) => m * p).find((s) => raw <= s);
+}
+
+$('#run-lab').addEventListener('click', async () => {
+  const btn = $('#run-lab'); btn.disabled = true;
+  const msg = $('#lab-msg'); msg.classList.remove('err'); msg.textContent = 'rodando as 3 estratégias…';
+  const latency = +$('#l-latency').value;
+  try {
+    const results = await post('/api/lab/claim', { jobs: +$('#l-jobs').value, workers: +$('#l-workers').value, batch: +$('#l-batch').value, latency_ms: latency });
+    msg.textContent = '';
+    renderLab(results, +$('#l-workers').value, latency);
+  } catch (e) { msg.textContent = e.message; msg.classList.add('err'); } finally { btn.disabled = false; }
+});
+
+function renderLab(results, workers, latency) {
+  const maxMs = Math.max(...results.map((r) => r.took_ms));
+  const best = Math.min(...results.map((r) => r.took_ms));
+  const table = `<section class="panel"><h2>Resultado</h2><div style="overflow:auto;margin-top:10px"><table class="results">
+    <thead><tr><th>estratégia</th><th class="num">tempo</th><th class="num">claims</th><th class="num">jobs distintos</th><th class="num">duplicadas</th><th class="num">polls vazios</th><th class="num">erros</th></tr></thead>
+    <tbody>${results.map((r) => `<tr style="cursor:default"><td class="mono">${esc(r.label)}</td>
+      <td class="num ${r.took_ms === best ? 'good' : ''}">${fmtMs(r.took_ms)}${r.took_ms !== best ? ` <span style="color:var(--dim)">(${(r.took_ms / best).toFixed(1)}×)</span>` : ''}</td>
+      <td class="num">${r.claims}</td><td class="num">${r.distinct}</td>
+      <td class="num ${r.duplicates ? 'bad' : 'good'}">${r.duplicates}</td>
+      <td class="num">${r.empty_polls}</td><td class="num ${r.errors ? 'bad' : ''}">${r.errors}</td></tr>`).join('')}</tbody></table></div>
+    <p class="hint" style="margin-top:12px">Os três gráficos usam a mesma escala de tempo. Cada linha é um worker; cada barra, uma chamada de claim. Parte clara: esperando (lock ou consulta). Parte escura: a latência simulada de ${latency}ms.</p></section>`;
+
+  const charts = results.map((r) => {
+    const W = Math.max(600, $('#lab-results').clientWidth - 34), LABEL = 34, plotW = W - LABEL - 10;
+    const rowH = 14, top = 18, H = top + workers * rowH + 6;
+    const x = (t) => LABEL + (t / maxMs) * plotW;
+    let g = '';
+    const step = niceStep(maxMs);
+    for (let t = 0; t <= maxMs; t += step) g += `<line class="grid-l" x1="${x(t)}" x2="${x(t)}" y1="${top - 4}" y2="${H}"/><text x="${x(t)}" y="10" text-anchor="middle">${fmtMs(t)}</text>`;
+    for (let w = 0; w < workers; w++) g += `<text x="0" y="${top + w * rowH + 9}">w${w}</text>`;
+    for (const ev of r.events) {
+      const cls = ev.error ? 'error' : ev.count === 0 ? 'empty' : ev.duplicates ? 'dup' : 'ok';
+      const y = top + ev.worker * rowH, x1 = x(ev.start_ms), x2 = x(ev.end_ms);
+      const work = Math.min(ev.end_ms - ev.start_ms, latency);
+      const xw = x(ev.end_ms - work);
+      const tip = `w${ev.worker} · ${fmtMs(ev.end_ms - ev.start_ms)} · ${ev.count} jobs${ev.duplicates ? ` · ${ev.duplicates} duplicados` : ''}${ev.error ? ` · ${ev.error}` : ''}`;
+      g += `<g><title>${esc(tip)}</title><rect class="ev ${cls} wait" x="${x1}" y="${y}" width="${Math.max(1, xw - x1)}" height="${rowH - 4}"/><rect class="ev ${cls}" x="${xw}" y="${y}" width="${Math.max(1, x2 - xw)}" height="${rowH - 4}"/></g>`;
+    }
+    return `<section class="panel strategy"><div class="stitle mono">${esc(r.label)}</div><p>${EXPLAIN[r.strategy]}</p><svg width="${W}" height="${H}">${g}</svg></section>`;
+  }).join('');
+  $('#lab-results').innerHTML = table + charts;
+  $('#lab-results').style.display = 'grid'; $('#lab-results').style.gap = '16px';
+}
+
+loadProjects().catch(() => {});
+tick();
+</script>
+</body>
+</html>

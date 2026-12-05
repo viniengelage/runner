@@ -1,7 +1,7 @@
-// Package dashboard serves the web UI embedded in the binary.
-//
-// This is a temporary single-file UI to watch the runner while it is being
-// built; phase 9 replaces it with the React dashboard (docs/decisions/004-dashboard.md).
+// Package dashboard serves the web UI embedded in the binary. static/ is the
+// output of `bun run build` in web/ (docs/decisions/009-painel-preact.md); it
+// is committed so `go build` needs no Node toolchain. static/lab.html is the
+// older single-file UI, kept for the study labs.
 package dashboard
 
 import (

@@ -70,6 +70,12 @@ await runner.enqueue('email.send', { to }, { idempotencyKey: `welcome:${userId}`
 Bun.serve({ fetch: runner.handler({ 'email.send': (p, job) => send(p) }) });
 ```
 
+## Painel
+
+Em `http://localhost:8080/`: visão geral, jobs (com o histórico de tentativas e "Tentar de novo"), filas (com o limite editável), agendamentos e projetos, em claro e escuro. O código está em `web/` (Preact, decisão 009). Para mexer: `cd web && bun run dev`, que recompila a cada mudança, e o `go run` serve o resultado. O painel antigo, com os laboratórios, fica em `/lab.html`.
+
+**O painel não tem autenticação ainda.** Use só em rede interna.
+
 ## Integrando num app
 
 [`docs/integration.md`](docs/integration.md): passo a passo (banco, compose, projeto, SDK, produtor, consumidor), invariantes, tradução do pg-boss e um plano para o Lastro. Escrito para ser seguido por um agente.

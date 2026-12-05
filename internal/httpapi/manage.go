@@ -11,6 +11,8 @@ import (
 	"sync"
 	"time"
 
+	"github.com/jackc/pgx/v5/pgconn"
+
 	"github.com/viniengelage/runner/internal/lab"
 	"github.com/viniengelage/runner/internal/projects"
 	"github.com/viniengelage/runner/internal/queue"
@@ -30,6 +32,9 @@ func registerManage(mux *http.ServeMux, d Deps) {
 	mux.HandleFunc("POST /api/jobs/batch", m.enqueueBatch)
 	mux.HandleFunc("POST /api/jobs/purge", m.purge)
 	mux.HandleFunc("GET /api/timeline", m.timeline)
+	mux.HandleFunc("GET /api/queues", m.listQueues)
+	mux.HandleFunc("PUT /api/projects/{project}/queues/{name}", m.putQueue)
+	mux.HandleFunc("GET /api/schedules", m.listSchedules)
 	mux.HandleFunc("POST /api/lab/claim", m.claimExperiment)
 }
 
@@ -39,7 +44,12 @@ type manage struct {
 }
 
 func (m *manage) overview(w http.ResponseWriter, r *http.Request) {
-	o, err := m.Store.Overview(r.Context())
+	// window is in seconds: 60 (the default) up to 7 days.
+	secs, _ := strconv.Atoi(r.URL.Query().Get("window"))
+	if secs < 60 || secs > 7*24*3600 {
+		secs = 60
+	}
+	o, err := m.Store.Overview(r.Context(), time.Duration(secs)*time.Second)
 	if err != nil {
 		internalError(w, m.Logger, err)
 		return
@@ -238,6 +248,58 @@ func (m *manage) claimExperiment(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	writeJSON(w, http.StatusOK, results)
+}
+
+func (m *manage) listQueues(w http.ResponseWriter, r *http.Request) {
+	list, err := m.Store.QueueStats(r.Context())
+	if err != nil {
+		internalError(w, m.Logger, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, list)
+}
+
+// putQueue is PUT /v1/queues/{name} for any project, by project id.
+func (m *manage) putQueue(w http.ResponseWriter, r *http.Request) {
+	var req struct {
+		Concurrency *int `json:"concurrency"`
+	}
+	if !decode(w, r, &req) {
+		return
+	}
+	name := r.PathValue("name")
+	if !queuePattern.MatchString(name) {
+		writeError(w, http.StatusBadRequest, "invalid_queue", "invalid queue name")
+		return
+	}
+	if req.Concurrency != nil && (*req.Concurrency < 1 || *req.Concurrency > 10000) {
+		writeError(w, http.StatusBadRequest, "invalid_concurrency", "concurrency must be between 1 and 10000, or null for no limit")
+		return
+	}
+	q, err := m.Store.SetQueue(r.Context(), r.PathValue("project"), name, req.Concurrency)
+	// 22P02: not a uuid; 23503: no such project.
+	if pgErr := (*pgconn.PgError)(nil); errors.As(err, &pgErr) && (pgErr.Code == "22P02" || pgErr.Code == "23503") {
+		writeError(w, http.StatusNotFound, "not_found", "project not found")
+		return
+	}
+	if err != nil {
+		internalError(w, m.Logger, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, q)
+}
+
+func (m *manage) listSchedules(w http.ResponseWriter, r *http.Request) {
+	if m.Schedules == nil {
+		writeJSON(w, http.StatusOK, []any{})
+		return
+	}
+	list, err := m.Schedules.ListAll(r.Context())
+	if err != nil {
+		internalError(w, m.Logger, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, list)
 }
 
 func decode(w http.ResponseWriter, r *http.Request, v any) bool {

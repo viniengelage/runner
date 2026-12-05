@@ -1,5 +1,7 @@
 # 004: Dashboard embutido no binário
 
+> A escolha de React + TanStack foi substituída pela [decisão 009](009-painel-preact.md) (Preact + Bun). O resto continua valendo.
+
 **Data:** 2026-12-02
 
 ## Decisão

@@ -54,6 +54,8 @@ var (
 
 const columns = `id, project_id, key, queue, cron, timezone, payload, max_attempts, retry_delay_ms, timeout_ms, next_run_at, last_run_at, created_at, updated_at`
 
+const qualified = `s.id, s.project_id, s.key, s.queue, s.cron, s.timezone, s.payload, s.max_attempts, s.retry_delay_ms, s.timeout_ms, s.next_run_at, s.last_run_at, s.created_at, s.updated_at`
+
 // Next is the first time after `after` that the expression fires, in tz.
 // Daylight saving changes are handled by the cron library: "0 8 * * *" means
 // 8:00 on the local clock, whatever the UTC offset is that day.
@@ -152,4 +154,32 @@ func (s *Store) Delete(ctx context.Context, projectID, key string) error {
 		return ErrNotFound
 	}
 	return err
+}
+
+// Fired is a schedule with its project and the outcome of its latest job, for
+// the dashboard.
+type Fired struct {
+	Schedule
+	ProjectSlug string     `db:"project_slug" json:"project_slug"`
+	LastState   *string    `db:"last_state" json:"last_state"`
+	LastJobID   *string    `db:"last_job_id" json:"last_job_id"`
+	LastAt      *time.Time `db:"last_at" json:"last_at"`
+}
+
+// ListAll lists the schedules of every project, soonest first.
+func (s *Store) ListAll(ctx context.Context) ([]Fired, error) {
+	rows, err := s.pool.Query(ctx, `
+		SELECT `+qualified+`, p.slug AS project_slug,
+		       last.state AS last_state, last.id::text AS last_job_id, last.created_at AS last_at
+		FROM schedules s
+		JOIN projects p ON p.id = s.project_id
+		LEFT JOIN LATERAL (
+			SELECT id, state, created_at FROM jobs
+			WHERE schedule_id = s.id ORDER BY id DESC LIMIT 1
+		) last ON true
+		ORDER BY s.next_run_at, s.key`)
+	if err != nil {
+		return nil, err
+	}
+	return pgx.CollectRows(rows, pgx.RowToStructByName[Fired])
 }

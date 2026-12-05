@@ -1,7 +1,7 @@
 DATABASE_URL ?= postgres://runner:runner@localhost:5434/runner?sslmode=disable
 export DATABASE_URL
 
-.PHONY: db db-down dev migrate test psql build study
+.PHONY: db db-down dev migrate test psql build study web
 
 db: ## start the development Postgres
 	docker compose up -d --wait db
@@ -26,3 +26,6 @@ build:
 
 study: ## build the study guide EPUB into dist/
 	scripts/build-study.sh
+
+web: ## rebuild the dashboard into internal/dashboard/static (commit the result)
+	cd web && bun install && bun run build

@@ -14,8 +14,18 @@ import (
 type Overview struct {
 	Now        time.Time      `json:"now"`
 	Counts     map[string]int `json:"counts"`
+	Window     WindowStats    `json:"window"`
 	Throughput []Bucket       `json:"throughput"`
 	Workers    []WorkerStat   `json:"workers"`
+}
+
+// WindowStats are the jobs that finished within the overview's window.
+type WindowStats struct {
+	Seconds   int `json:"seconds"`
+	Completed int `json:"completed"`
+	Failed    int `json:"failed"`
+	// FirstTry is how many of the completed ones needed a single attempt.
+	FirstTry int `json:"first_try"`
 }
 
 type Bucket struct {
@@ -45,9 +55,11 @@ type TimelineItem struct {
 	FinishedAt *time.Time `db:"finished_at" json:"finished_at"`
 }
 
-const throughputWindow = 60
+const throughputBuckets = 60
 
-func (s *Store) Overview(ctx context.Context) (Overview, error) {
+// Overview counts jobs by state and splits the last window into 60 buckets of
+// finished attempts (one second each for the default one-minute window).
+func (s *Store) Overview(ctx context.Context, window time.Duration) (Overview, error) {
 	o := Overview{Counts: map[string]int{StatePending: 0, StateRunning: 0, StateCompleted: 0, StateFailed: 0, StateCancelled: 0, "retrying": 0}}
 
 	if err := s.pool.QueryRow(ctx, `SELECT now()`).Scan(&o.Now); err != nil {
@@ -72,33 +84,46 @@ func (s *Store) Overview(ctx context.Context) (Overview, error) {
 		return o, err
 	}
 
-	// One bucket per second for the last minute; seconds with no finished job
-	// don't come back from the query, so they are filled with zeros here.
-	end := o.Now.Truncate(time.Second)
-	start := end.Add(-(throughputWindow - 1) * time.Second)
-	o.Throughput = make([]Bucket, throughputWindow)
+	// Buckets with no finished attempt don't come back from the query, so they
+	// are filled with zeros here. date_bin aligns them to the same origin.
+	step := window / throughputBuckets
+	end := o.Now.Truncate(step)
+	start := end.Add(-(throughputBuckets - 1) * step)
+	o.Throughput = make([]Bucket, throughputBuckets)
 	for i := range o.Throughput {
-		o.Throughput[i].At = start.Add(time.Duration(i) * time.Second)
+		o.Throughput[i].At = start.Add(time.Duration(i) * step)
 	}
 	rows, err = s.pool.Query(ctx, `
-		SELECT date_trunc('second', finished_at) AS t,
+		SELECT date_bin(make_interval(secs => $2), finished_at, $1) AS t,
 		       count(*) FILTER (WHERE outcome = 'completed'),
 		       count(*) FILTER (WHERE outcome = 'failed')
 		FROM job_attempts
 		WHERE finished_at >= $1
-		GROUP BY 1`, start)
+		GROUP BY 1`, start, step.Seconds())
 	if err != nil {
 		return o, err
 	}
 	var t time.Time
 	var completed, failed int
 	_, err = pgx.ForEachRow(rows, []any{&t, &completed, &failed}, func() error {
-		i := int(t.Sub(start) / time.Second)
+		i := int(t.Sub(start) / step)
 		if i >= 0 && i < len(o.Throughput) {
 			o.Throughput[i].Completed, o.Throughput[i].Failed = completed, failed
 		}
 		return nil
 	})
+	if err != nil {
+		return o, err
+	}
+
+	o.Window.Seconds = int(window.Seconds())
+	err = s.pool.QueryRow(ctx, `
+		SELECT count(*) FILTER (WHERE state = 'completed'),
+		       count(*) FILTER (WHERE state = 'failed'),
+		       count(*) FILTER (WHERE state = 'completed' AND attempts = 1)
+		FROM jobs
+		WHERE finished_at > now() - make_interval(secs => $1)`, window.Seconds(),
+	).Scan(&o.Window.Completed, &o.Window.Failed, &o.Window.FirstTry)
 	if err != nil {
 		return o, err
 	}
@@ -177,4 +202,44 @@ func (s *Store) Timeline(ctx context.Context, window time.Duration) ([]TimelineI
 func (s *Store) PurgeFinished(ctx context.Context) (int64, error) {
 	tag, err := s.pool.Exec(ctx, `DELETE FROM jobs WHERE state IN ('completed', 'failed', 'cancelled')`)
 	return tag.RowsAffected(), err
+}
+
+// QueueStat is a queue of any project as the dashboard shows it.
+type QueueStat struct {
+	ProjectID   string `db:"project_id" json:"project_id"`
+	ProjectSlug string `db:"project_slug" json:"project_slug"`
+	Name        string `db:"name" json:"name"`
+	Running     int    `db:"running" json:"running"`
+	Pending     int    `db:"pending" json:"pending"`
+	Retrying    int    `db:"retrying" json:"retrying"`
+	FailedHour  int    `db:"failed_hour" json:"failed_last_hour"`
+	Concurrency *int   `db:"concurrency" json:"concurrency"`
+}
+
+// QueueStats lists every queue that has a limit or a job that is unfinished
+// or finished in the last hour. Older queues with neither drop off the list.
+func (s *Store) QueueStats(ctx context.Context) ([]QueueStat, error) {
+	rows, err := s.pool.Query(ctx, `
+		WITH live AS (
+			SELECT project_id, queue AS name,
+			       count(*) FILTER (WHERE state = 'running') AS running,
+			       count(*) FILTER (WHERE state = 'pending' AND attempts = 0) AS pending,
+			       count(*) FILTER (WHERE state = 'pending' AND attempts > 0) AS retrying,
+			       count(*) FILTER (WHERE state = 'failed' AND finished_at > now() - interval '1 hour') AS failed_hour
+			FROM jobs
+			WHERE state IN ('pending', 'running') OR finished_at > now() - interval '1 hour'
+			GROUP BY 1, 2
+		)
+		SELECT p.id AS project_id, p.slug AS project_slug, coalesce(l.name, q.name) AS name,
+		       coalesce(l.running, 0) AS running, coalesce(l.pending, 0) AS pending,
+		       coalesce(l.retrying, 0) AS retrying, coalesce(l.failed_hour, 0) AS failed_hour,
+		       q.concurrency
+		FROM live l
+		FULL JOIN queues q ON q.project_id = l.project_id AND q.name = l.name
+		JOIN projects p ON p.id = coalesce(l.project_id, q.project_id)
+		ORDER BY p.slug, name`)
+	if err != nil {
+		return nil, err
+	}
+	return pgx.CollectRows(rows, pgx.RowToStructByName[QueueStat])
 }
