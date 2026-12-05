@@ -81,4 +81,40 @@ Nenhuma das pontas consegue garantir sozinha que algo acontece exatamente uma ve
 ## O que ficou de fora
 
 - **Expiração**: a chave vale enquanto o job existir. O Stripe expira em 24 h; aqui ela some quando o job é apagado (purge).
-- **Deduplicação por janela** ("no máximo um job com esta chave por hora", o `singletonKey` do pg-boss): fase futura, se o Lastro precisar.
+- ~~**Deduplicação por janela**~~: feita, veja a segunda parte abaixo.
+
+# Segunda parte: deduplicação por chave e por janela
+
+A idempotency key resolve "o mesmo pedido chegou duas vezes". Falta o caso vizinho: **pedidos diferentes que não precisam de um job cada.** Um usuário salva o cadastro cinco vezes em dez segundos, e cada salvamento pede "recalcular o relatório do escritório 42". Basta um job, o que estiver esperando. É o `singletonKey` do pg-boss.
+
+```
+dedup_key        → enquanto um job da fila com a chave está pending/running, devolve esse job
+dedup_window_ms  → também devolve um criado dentro da janela, mesmo terminado (cancelados não contam)
+```
+
+Diferenças para a idempotency key: o escopo é **projeto + fila**, o payload pode mudar sem erro, e a chave tem prazo (o fim do job, ou a janela).
+
+## Por que não um índice único
+
+A idempotency key se apoia num índice único: o banco decide sozinho quem chegou primeiro. "Único entre os não terminados" até caberia num índice parcial. Mas "único entre os criados na última hora" não cabe, porque um índice não sabe o que é `now()`.
+
+Então o enqueue com `dedup_key` abre uma transação e:
+
+1. Pega `pg_advisory_xact_lock(espaço, hashtext(projeto/fila/chave))`, que vale até o commit. Quem enfileira a mesma chave espera aqui; chaves diferentes não se tocam, a não ser por colisão de hash, que só faz duas chaves esperarem uma pela outra.
+2. Num **statement novo**, procura o job a repetir. É o mesmo cuidado do claim com limite (fase 7): em READ COMMITTED, o snapshot é tirado no início de cada statement. Procurar dentro do statement que trava usaria um snapshot de antes da espera e não veria o job que o outro acabou de commitar.
+3. Se não achou, insere. O commit solta a trava.
+
+O espaço de chaves de duas partes (`int4, int4`) não se sobrepõe ao de uma parte (`bigint`), que é o usado pela trava das migrações.
+
+```
+TestDedupCannotBeRaced (30 enqueues da mesma chave ao mesmo tempo)
+  procura, depois insere   → 24 jobs
+  trava a chave, procura   → 1 job
+```
+
+A resposta é `200` com `Deduplicated: true`, para diferenciar do `Idempotent-Replayed: true` da idempotência. O SDK manda `dedupKey`/`dedupWindowMs`, mas **não** retenta sozinho por causa delas: se o primeiro job terminar entre duas tentativas, a segunda cria outro. Só a idempotency key torna o enqueue seguro de repetir.
+
+## O que continua de fora
+
+- **Expiração da idempotency key**: continua valendo enquanto o job existir.
+- **Debounce** ("espere 30 s de silêncio e rode o último payload"): a dedup mantém o **primeiro** job e descarta os payloads seguintes. Se o handler precisa do estado mais recente, ele deve ler do banco do app, não do payload.

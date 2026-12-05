@@ -33,10 +33,10 @@ const client = new Client<Queues>({ url: fake.url.href, apiKey: 'rk_test' });
 
 test('enqueue sends the protocol fields and maps the job', async () => {
   script.push(() => Response.json(job({ max_attempts: 5 }), { status: 201 }));
-  const j = await client.enqueue('email.send', { to: 'a' }, { maxAttempts: 5, delayMs: 1000, idempotencyKey: 'k1', concurrencyKey: 'office:1' });
+  const j = await client.enqueue('email.send', { to: 'a' }, { maxAttempts: 5, delayMs: 1000, idempotencyKey: 'k1', concurrencyKey: 'office:1', dedupKey: 'd1', dedupWindowMs: 60_000 });
   expect(calls[0]).toEqual({
     method: 'POST', path: '/v1/jobs', auth: 'Bearer rk_test',
-    body: { queue: 'email.send', payload: { to: 'a' }, max_attempts: 5, delay_ms: 1000, idempotency_key: 'k1', concurrency_key: 'office:1' },
+    body: { queue: 'email.send', payload: { to: 'a' }, max_attempts: 5, delay_ms: 1000, idempotency_key: 'k1', concurrency_key: 'office:1', dedup_key: 'd1', dedup_window_ms: 60_000 },
   });
   expect(j.maxAttempts).toBe(5);
   expect(j.runAt).toBeInstanceOf(Date);

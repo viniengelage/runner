@@ -94,6 +94,7 @@ await runner.enqueue('ai.generate', { officeId: 42 }, { concurrencyKey: 'office:
 | `boss.sendAfter(q, data, opts, date)` | `runner.enqueue(q, data, { runAt: date })` |
 | `boss.schedule(q, cron, data, { tz, key })` | `runner.schedule(key, { queue: q, cron, timezone: tz, payload: data })` |
 | `getSchedules` + `unschedule` em loop | `runner.syncSchedules(prefix, wanted)` |
+| `singletonKey` (+ `singletonSeconds`) | `{ dedupKey }` (+ `dedupWindowMs`) |
 | `boss.work(q, { localConcurrency: 2 }, fn)` | `runner.setConcurrency(q, 2)` + `runner.handler({ [q]: fn })` (o limite é **global**, não por processo) |
 | `throw` para retentar | `throw` (500); `PermanentError` para não retentar |
 | `boss.work` puxa jobs (processo worker) | o runner chama o seu app por HTTP: o "worker" vira um `Bun.serve` |

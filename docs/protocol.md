@@ -77,9 +77,13 @@ Em `POST /v1/jobs`, ao lado de `queue` e `payload`:
 | `idempotency_key` | — | Até 255 caracteres. Repetir o pedido com a mesma chave devolve o job original (`200`, header `Idempotent-Replayed: true`) em vez de criar outro. Mesma chave com fila ou payload diferente: `409`. Também aceito no header `Idempotency-Key`. |
 | `run_at` | agora | RFC 3339. O job não roda antes disso (até 1 ano à frente; no passado = já). |
 | `delay_ms` | — | Atalho para `run_at = agora + delay`. Não junto com `run_at`. |
+| `dedup_key` | — | Até 255 caracteres. Enquanto houver um job **da mesma fila** com essa chave em `pending` ou `running`, o pedido devolve esse job (`200`, header `Deduplicated: true`) em vez de criar outro. O payload pode ser diferente, e a chave volta a valer quando o job termina. |
+| `dedup_window_ms` | — | Com `dedup_key`: também devolve um job com a chave criado dentro da janela, mesmo que já tenha terminado (cancelados não contam). 1000 ms a 1 ano. É o "no máximo um por hora". |
 | `concurrency_key` | — | Até 255 caracteres. Agrupa jobs da fila para o `key_concurrency` dela (veja abaixo). Volta no job como `concurrency_key`. |
 
-Equivalência com o pg-boss: `retryLimit: 3` → `max_attempts: 4`; `retryDelay: 5` → `retry_delay_ms: 5000`; `expireInSeconds: 600` → `timeout_ms: 600000`. O backoff é sempre exponencial.
+**Idempotência × deduplicação.** A `idempotency_key` protege contra o *mesmo pedido* chegando duas vezes (retry de rede): vale para sempre, e payload diferente é erro. A `dedup_key` junta *pedidos diferentes* que não precisam de um job cada ("recalcular o relatório do escritório 42" disparado cinco vezes em seguida). Com as duas no mesmo pedido, a deduplicação é conferida primeiro.
+
+Equivalência com o pg-boss: `singletonKey` → `dedup_key`; `singletonSeconds` → `dedup_window_ms`; `retryLimit: 3` → `max_attempts: 4`; `retryDelay: 5` → `retry_delay_ms: 5000`; `expireInSeconds: 600` → `timeout_ms: 600000`. O backoff é sempre exponencial.
 
 ## Schedules (cron)
 

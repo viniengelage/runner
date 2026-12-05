@@ -26,6 +26,7 @@ function toJob<P>(r: Raw): Job<P> {
     idempotencyKey: (r.idempotency_key as string) ?? null,
     scheduleId: (r.schedule_id as string) ?? null,
     concurrencyKey: (r.concurrency_key as string) ?? null,
+    dedupKey: (r.dedup_key as string) ?? null,
     runAt: new Date(r.run_at as string),
     createdAt: new Date(r.created_at as string),
     startedAt: date(r.started_at),
@@ -104,6 +105,8 @@ export class Client<Q extends QueueMap = QueueMap> {
       run_at: opts.runAt?.toISOString(),
       delay_ms: opts.delayMs,
       concurrency_key: opts.concurrencyKey,
+      dedup_key: opts.dedupKey,
+      dedup_window_ms: opts.dedupWindowMs,
     };
     const { data } = await this.#call('POST', '/v1/jobs', body, opts.idempotencyKey !== undefined);
     return toJob(data as Raw);

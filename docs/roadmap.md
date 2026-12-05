@@ -9,7 +9,7 @@ Cada fase entrega algo que funciona e tem um tema de estudo. Em toda fase há um
 | 2 | Despacho HTTP assinado (HMAC) para o endpoint do projeto | Contrato do protocolo, timeouts | ✅ |
 | 3 | Retry com backoff e jitter, dead letter, cancelamento | Entrega at-least-once | ✅ |
 | 4 | Leases, heartbeat e reaper | Worker que morre no meio do job | ✅ |
-| 5 | Idempotency keys e deduplicação | Por que exactly-once é ilusão | ✅ (só a chave no enfileiramento) |
+| 5 | Idempotency keys e deduplicação | Por que exactly-once é ilusão | ✅ (idempotency key e dedup por chave/janela; chaves não expiram) |
 | 6 | Jobs atrasados, cron (sem líder: trava por linha + chave) | Agendamento distribuído sem disparo duplicado | ✅ |
 | 7 | Concorrência por fila e por chave, rate limit, fairness entre projetos | Semáforos, starvation | ✅ (fairness entre filas, não por peso) |
 | 8 | SDK TypeScript (`sdks/typescript`) e app de exemplo | Design de SDK, tipos ponta a ponta | ✅ (sem publicação no npm) |

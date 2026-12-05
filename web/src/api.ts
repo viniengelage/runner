@@ -19,6 +19,8 @@ export interface Job {
   worker: string | null;
   idempotency_key: string | null;
   schedule_id: string | null;
+  concurrency_key: string | null;
+  dedup_key: string | null;
   run_at: string;
   created_at: string;
   started_at: string | null;

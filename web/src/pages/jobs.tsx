@@ -176,6 +176,8 @@ export function JobSheet() {
               <KV k="Projeto" v={j.project_slug} />
               <KV k="Criado" v={stamp(j.created_at)} />
               {j.idempotency_key && <KV k="Chave de idempotência" v={j.idempotency_key} />}
+              {j.dedup_key && <KV k="Chave de deduplicação" v={j.dedup_key} />}
+              {j.concurrency_key && <KV k="Chave de concorrência" v={j.concurrency_key} />}
               <KV k="Tentativas" v={`${j.attempts} de ${j.max_attempts} · backoff a partir de ${duration(j.retry_delay_ms)}`} />
               <KV k="Timeout por tentativa" v={j.timeout_ms ? duration(j.timeout_ms) : 'padrão do runner'} />
               {j.worker && <KV k="Instância" v={j.worker} />}

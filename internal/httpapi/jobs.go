@@ -48,6 +48,12 @@ func validateOptions(o queue.Options) string {
 		return "idempotency_key must have 1 to 255 characters"
 	case o.ConcurrencyKey != nil && (*o.ConcurrencyKey == "" || len(*o.ConcurrencyKey) > 255):
 		return "concurrency_key must have 1 to 255 characters"
+	case o.DedupKey != nil && (*o.DedupKey == "" || len(*o.DedupKey) > 255):
+		return "dedup_key must have 1 to 255 characters"
+	case o.DedupWindowMS != nil && o.DedupKey == nil:
+		return "dedup_window_ms needs a dedup_key"
+	case o.DedupWindowMS != nil && (*o.DedupWindowMS < 1000 || time.Duration(*o.DedupWindowMS)*time.Millisecond > maxDelay):
+		return "dedup_window_ms must be between 1000 and one year"
 	}
 	return ""
 }
@@ -114,10 +120,14 @@ func enqueueJob(store *queue.Store, logger *slog.Logger) http.HandlerFunc {
 			internalError(w, logger, err)
 		case created:
 			writeJSON(w, http.StatusCreated, job)
-		default:
+		case req.IdempotencyKey != nil && job.IdempotencyKey != nil && *job.IdempotencyKey == *req.IdempotencyKey:
 			// A repeat: same answer as the first time, but 200 instead of 201
 			// and a header, for clients that care to know.
 			w.Header().Set("Idempotent-Replayed", "true")
+			writeJSON(w, http.StatusOK, job)
+		default:
+			// Folded into an unfinished (or recent) job with the same dedup_key.
+			w.Header().Set("Deduplicated", "true")
 			writeJSON(w, http.StatusOK, job)
 		}
 	}

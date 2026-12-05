@@ -151,6 +151,33 @@ func TestQueueAPI(t *testing.T) {
 	if status, _ := call(t, srv, key, "POST", "/v1/jobs", `{"queue":"ai.task","payload":{},"concurrency_key":""}`); status != 400 {
 		t.Fatalf("empty key: %d, want 400", status)
 	}
+}
+
+func TestDedupAPI(t *testing.T) {
+	srv, key := newTestServer(t)
+	status, first := call(t, srv, key, "POST", "/v1/jobs", `{"queue":"report","payload":{"v":1},"dedup_key":"office:42"}`)
+	if status != 201 || first["dedup_key"] != "office:42" {
+		t.Fatalf("first: %d %v", status, first)
+	}
+	req, _ := http.NewRequest("POST", srv.URL+"/v1/jobs", strings.NewReader(`{"queue":"report","payload":{"v":2},"dedup_key":"office:42","dedup_window_ms":60000}`))
+	req.Header.Set("Authorization", "Bearer "+key)
+	resp, err := http.DefaultClient.Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	resp.Body.Close()
+	if resp.StatusCode != 200 || resp.Header.Get("Deduplicated") != "true" || resp.Header.Get("Idempotent-Replayed") != "" {
+		t.Fatalf("second: %d, headers %v", resp.StatusCode, resp.Header)
+	}
+	for body, want := range map[string]int{
+		`{"queue":"report","dedup_key":""}`:                       400,
+		`{"queue":"report","dedup_window_ms":60000}`:              400,
+		`{"queue":"report","dedup_key":"k","dedup_window_ms":10}`: 400,
+	} {
+		if status, _ := call(t, srv, key, "POST", "/v1/jobs", body); status != want {
+			t.Errorf("%s: %d, want %d", body, status, want)
+		}
+	}
 	// Each field changes alone; the others stay.
 	call(t, srv, key, "PUT", "/v1/queues/ai.task", `{"key_concurrency":1,"rate_limit":{"limit":60,"period_ms":60000}}`)
 	if status, q := call(t, srv, key, "PUT", "/v1/queues/ai.task", `{"concurrency":3}`); status != 200 ||

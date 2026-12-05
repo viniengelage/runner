@@ -29,6 +29,7 @@ type Job struct {
 	IdempotencyKey *string         `db:"idempotency_key" json:"idempotency_key"`
 	ScheduleID     *string         `db:"schedule_id" json:"schedule_id"`
 	ConcurrencyKey *string         `db:"concurrency_key" json:"concurrency_key"`
+	DedupKey       *string         `db:"dedup_key" json:"dedup_key"`
 	LeaseUntil     *time.Time      `db:"lease_until" json:"lease_until"`
 	RunAt          time.Time       `db:"run_at" json:"run_at"`
 	CreatedAt      time.Time       `db:"created_at" json:"created_at"`
@@ -73,6 +74,14 @@ type Options struct {
 	// limit: with a limit of 1 and key "office:42", that office's jobs run
 	// one at a time while other offices' run alongside.
 	ConcurrencyKey *string `json:"concurrency_key"`
+	// DedupKey collapses repeated enqueues: while a job of this queue with
+	// the same key is pending or running, enqueue returns it instead of
+	// creating another. Unlike IdempotencyKey the payload may differ, and the
+	// key is free again once the job finishes.
+	DedupKey *string `json:"dedup_key"`
+	// DedupWindowMS extends DedupKey to jobs created within the window,
+	// finished or not (cancelled ones aside): "at most one per hour".
+	DedupWindowMS *int64 `json:"dedup_window_ms"`
 	// ScheduleID links a job to the schedule that fired it. Set by the
 	// scheduler, never by clients.
 	ScheduleID *string `json:"-"`
@@ -84,10 +93,10 @@ type Querier interface {
 	Query(ctx context.Context, sql string, args ...any) (pgx.Rows, error)
 }
 
-const columns = `id, project_id, queue, payload, state, attempts, last_error, worker, max_attempts, retry_delay_ms, timeout_ms, idempotency_key, schedule_id, concurrency_key, lease_until, run_at, created_at, started_at, finished_at`
+const columns = `id, project_id, queue, payload, state, attempts, last_error, worker, max_attempts, retry_delay_ms, timeout_ms, idempotency_key, schedule_id, concurrency_key, dedup_key, lease_until, run_at, created_at, started_at, finished_at`
 
 // columns qualified with j., for queries that alias jobs as j.
-const qualifiedColumns = `j.id, j.project_id, j.queue, j.payload, j.state, j.attempts, j.last_error, j.worker, j.max_attempts, j.retry_delay_ms, j.timeout_ms, j.idempotency_key, j.schedule_id, j.concurrency_key, j.lease_until, j.run_at, j.created_at, j.started_at, j.finished_at`
+const qualifiedColumns = `j.id, j.project_id, j.queue, j.payload, j.state, j.attempts, j.last_error, j.worker, j.max_attempts, j.retry_delay_ms, j.timeout_ms, j.idempotency_key, j.schedule_id, j.concurrency_key, j.dedup_key, j.lease_until, j.run_at, j.created_at, j.started_at, j.finished_at`
 
 type Store struct {
 	pool *pgxpool.Pool
@@ -130,6 +139,21 @@ func (s *Store) Enqueued() { s.published(true) }
 
 // EnqueueWith is Enqueue on a given connection or transaction.
 func EnqueueWith(ctx context.Context, db Querier, projectID, queue string, payload json.RawMessage, opts Options) (job Job, created bool, err error) {
+	if opts.DedupKey != nil {
+		// The lock below lasts until commit: on a bare pool that would be the
+		// end of the statement, so open a transaction for it.
+		if pool, ok := db.(*pgxpool.Pool); ok {
+			err = pgx.BeginFunc(ctx, pool, func(tx pgx.Tx) error {
+				job, created, err = EnqueueWith(ctx, tx, projectID, queue, payload, opts)
+				return err
+			})
+			return job, created, err
+		}
+		existing, found, err := dedupLookup(ctx, db, projectID, queue, *opts.DedupKey, opts.DedupWindowMS)
+		if err != nil || found {
+			return existing, false, err
+		}
+	}
 	maxAttempts, retryDelay := DefaultMaxAttempts, DefaultRetryDelayMS
 	if opts.MaxAttempts != nil {
 		maxAttempts = *opts.MaxAttempts
@@ -141,11 +165,11 @@ func EnqueueWith(ctx context.Context, db Querier, projectID, queue string, paylo
 	// ON CONFLICT DO NOTHING: if the key exists, the INSERT returns no row
 	// instead of failing. The unique index decides, atomically, who was first.
 	rows, err := db.Query(ctx, `
-		INSERT INTO jobs (project_id, queue, payload, max_attempts, retry_delay_ms, timeout_ms, idempotency_key, run_at, schedule_id, concurrency_key)
-		VALUES ($1, $2, $3, $4, $5, $6, $7, coalesce($8, now()), $9, $10)
+		INSERT INTO jobs (project_id, queue, payload, max_attempts, retry_delay_ms, timeout_ms, idempotency_key, run_at, schedule_id, concurrency_key, dedup_key)
+		VALUES ($1, $2, $3, $4, $5, $6, $7, coalesce($8, now()), $9, $10, $11)
 		ON CONFLICT (project_id, idempotency_key) WHERE idempotency_key IS NOT NULL DO NOTHING
 		RETURNING `+columns,
-		projectID, queue, payload, maxAttempts, retryDelay, opts.TimeoutMS, opts.IdempotencyKey, opts.RunAt, opts.ScheduleID, opts.ConcurrencyKey,
+		projectID, queue, payload, maxAttempts, retryDelay, opts.TimeoutMS, opts.IdempotencyKey, opts.RunAt, opts.ScheduleID, opts.ConcurrencyKey, opts.DedupKey,
 	)
 	if err != nil {
 		return Job{}, false, err
@@ -182,6 +206,45 @@ func EnqueueWith(ctx context.Context, db Querier, projectID, queue string, paylo
 		return existing.Job, false, ErrKeyReused
 	}
 	return existing.Job, false, nil
+}
+
+// dedupLockSpace namespaces the per-key advisory locks: the two-int form
+// does not overlap the single-bigint locks the migrations take.
+const dedupLockSpace = 0x52554e44 // "RUND"
+
+// dedupLookup finds the job a new one with this dedup key would repeat. It
+// first takes a lock per (project, queue, key) held until commit, then looks
+// in a NEW statement: under READ COMMITTED that statement's snapshot sees a
+// job another enqueue committed while we waited. Looking inside the locking
+// statement would use the older snapshot and miss it
+// (TestDedupCannotBeRaced). Hash collisions only make two keys wait for each
+// other.
+func dedupLookup(ctx context.Context, db Querier, projectID, queue, key string, windowMS *int64) (Job, bool, error) {
+	rows, err := db.Query(ctx, `SELECT pg_advisory_xact_lock($1, hashtext($2 || '/' || $3 || '/' || $4))`,
+		dedupLockSpace, projectID, queue, key)
+	if err != nil {
+		return Job{}, false, err
+	}
+	rows.Close()
+	if err := rows.Err(); err != nil {
+		return Job{}, false, err
+	}
+	rows, err = db.Query(ctx, `
+		SELECT `+columns+` FROM jobs
+		WHERE project_id = $1 AND queue = $2 AND dedup_key = $3
+		  AND (state IN ('pending', 'running')
+		       OR ($4::bigint IS NOT NULL AND state <> 'cancelled'
+		           AND created_at > now() - make_interval(secs => $4::bigint / 1000.0)))
+		ORDER BY created_at DESC LIMIT 1`,
+		projectID, queue, key, windowMS)
+	if err != nil {
+		return Job{}, false, err
+	}
+	job, err := pgx.CollectExactlyOneRow(rows, pgx.RowToStructByName[Job])
+	if errors.Is(err, pgx.ErrNoRows) {
+		return Job{}, false, nil
+	}
+	return job, err == nil, err
 }
 
 // EnqueueBatch inserts many jobs in one statement: unnest turns the array

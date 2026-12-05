@@ -14,6 +14,7 @@ export interface Job<P = unknown> {
   idempotencyKey: string | null;
   scheduleId: string | null;
   concurrencyKey: string | null;
+  dedupKey: string | null;
   runAt: Date;
   createdAt: Date;
   startedAt: Date | null;
@@ -44,6 +45,14 @@ export interface EnqueueOptions {
    * run alongside.
    */
   concurrencyKey?: string;
+  /**
+   * Collapses repeated enqueues: while a job of this queue with the same key
+   * is waiting or running, `enqueue` returns it instead of creating another
+   * (the payload may differ). Once it finishes, the key is free again.
+   */
+  dedupKey?: string;
+  /** With `dedupKey`, also return a job with the key created within this window, even if it finished ("at most one per hour"). */
+  dedupWindowMs?: number;
 }
 
 /** Queue limits for `configureQueue`. Omitted fields stay as they are; `null` removes the limit. */

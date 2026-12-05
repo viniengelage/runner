@@ -172,7 +172,9 @@ Os dois são idempotentes, então podem rodar a cada boot ou num sync periódico
 | `retryDelay: s`, `retryBackoff` | `retryDelayMs: s * 1000`. O backoff é sempre exponencial com jitter; não existe delay fixo. |
 | `expireInSeconds: s` | `timeoutMs: s * 1000` |
 | `boss.sendAfter(q, d, o, date)` / `startAfter` | `{ runAt: date }` ou `{ delayMs }` |
-| `singletonKey` | `idempotencyKey` (permanente, não expira) |
+| `singletonKey` | `dedupKey`: um job por chave na fila enquanto ele espera ou roda |
+| `singletonKey` + `singletonSeconds` | `dedupKey` + `dedupWindowMs`: também conta os criados dentro da janela, mesmo já terminados |
+| (não existe) | `idempotencyKey`: repetir o mesmo pedido devolve o mesmo job, para sempre; payload diferente é erro `409` |
 | `boss.schedule(q, cron, d, { tz, key })` | `runner.schedule(\`prefixo:${key}\`, { queue: q, cron, timezone: tz, payload: d })` |
 | `getSchedules` + `unschedule` em loop | `runner.syncSchedules(prefixo, lista)` |
 | `boss.work(q, { localConcurrency: n })` | `runner.setConcurrency(q, n)`, que é **global** e não por processo |
