@@ -20,7 +20,7 @@ Toda chamada leva `Authorization: Bearer <API key>` (de `runner project create`)
 | `PUT /v1/schedules/{key}` | Cria (`201`) ou substitui (`200`). |
 | `DELETE /v1/schedules/{key}` | Remove (`204`). Os jobs já criados continuam. |
 | `GET /health` | `200` se o banco responde. Sem autenticação. |
-| `GET /metrics` | Prometheus. Veja [Métricas](/docs/operacao/metricas). |
+| `GET /metrics` | Prometheus. Veja [Métricas](/pt/docs/operacao/metricas). |
 
 ## Enfileirar
 
@@ -32,7 +32,7 @@ Idempotency-Key: invoice-42-submit
 {"queue": "invoices.submit", "payload": {"id": 42}, "max_attempts": 5}
 ```
 
-`queue`: letras minúsculas, dígitos, `.`, `_` e `-`, até 64 caracteres (padrão `default`). `payload`: qualquer JSON. As outras opções estão no [protocolo](/docs/referencia/protocolo#opções-por-job).
+`queue`: letras minúsculas, dígitos, `.`, `_` e `-`, até 64 caracteres (padrão `default`). `payload`: qualquer JSON. As outras opções estão no [protocolo](/pt/docs/referencia/protocolo#opções-por-job).
 
 ## Erros
 

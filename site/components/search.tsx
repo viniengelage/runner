@@ -11,10 +11,11 @@ import {
   type SharedProps,
 } from 'fumadocs-ui/components/dialog/search';
 import { useStaticSearch } from 'fumadocs-core/search/client';
+import { useI18n } from 'fumadocs-ui/contexts/i18n';
 
 export default function DefaultSearchDialog(props: SharedProps) {
-  // One index, not one per locale: the site is pt-BR only.
-  const search = useStaticSearch({});
+  const { locale } = useI18n();
+  const search = useStaticSearch({ locale });
 
   return (
     <SearchDialog {...search} {...props}>

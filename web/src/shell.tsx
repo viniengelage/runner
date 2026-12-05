@@ -5,13 +5,14 @@ import { go, path } from './router.ts';
 import { project, theme } from './state.ts';
 import { BrandMark, Icon, LivePill, Pill } from './ui.tsx';
 import type { IconName } from './icons.ts';
+import { lang, tr } from './i18n.ts';
 
-const NAV: [string, IconName, string][] = [
-  ['/', 'house', 'Visão geral'],
+const NAV = (): [string, IconName, string][] => [
+  ['/', 'house', tr('Visão geral', 'Overview')],
   ['/jobs', 'list', 'Jobs'],
-  ['/queues', 'layout-grid', 'Filas'],
-  ['/schedules', 'calendar-check', 'Agendamentos'],
-  ['/projects', 'folder', 'Projetos'],
+  ['/queues', 'layout-grid', tr('Filas', 'Queues')],
+  ['/schedules', 'calendar-check', tr('Agendamentos', 'Schedules')],
+  ['/projects', 'folder', tr('Projetos', 'Projects')],
 ];
 
 export function Shell({ children }: { children: ComponentChildren }) {
@@ -23,7 +24,7 @@ export function Shell({ children }: { children: ComponentChildren }) {
 
   return (
     <div class="app">
-      <nav class="nav" aria-label="Principal">
+      <nav class="nav" aria-label={tr('Principal', 'Main')}>
         <div class="nav-top">
           <a class="brand" href="#/">
             <BrandMark />
@@ -32,18 +33,18 @@ export function Shell({ children }: { children: ComponentChildren }) {
           <label class="select">
             <Icon name="folder" />
             <span style={{ flex: 1 }} class="ellipsis">
-              {project.value || 'Todos os projetos'}
+              {project.value || tr('Todos os projetos', 'All projects')}
             </span>
             <Icon name="chevrons-up-down" />
-            <select aria-label="Projeto" value={project.value} onChange={(e) => (project.value = e.currentTarget.value)}>
-              <option value="">Todos os projetos</option>
+            <select aria-label={tr('Projeto', 'Project')} value={project.value} onChange={(e) => (project.value = e.currentTarget.value)}>
+              <option value="">{tr('Todos os projetos', 'All projects')}</option>
               {projects.value?.map((p) => (
                 <option value={p.slug}>{p.slug}</option>
               ))}
             </select>
           </label>
           <div class="nav-items">
-            {NAV.map(([to, icon, label]) => (
+            {NAV().map(([to, icon, label]) => (
               <a href={`#${to}`} class={`nav-item${path.value === to ? ' on' : ''}`} aria-current={path.value === to ? 'page' : undefined}>
                 <Icon name={icon} size={20} />
                 <span>{label}</span>
@@ -58,10 +59,18 @@ export function Shell({ children }: { children: ComponentChildren }) {
               <i class="dot" />
             </span>
             <div class="nav-text">
-              <span class="t-body-s">{instances === 1 ? '1 instância ativa' : `${instances} instâncias ativas`}</span>
+              <span class="t-body-s">{instances === 1 ? tr('1 instância ativa', '1 active instance') : tr(`${instances} instâncias ativas`, `${instances} active instances`)}</span>
               <span class="t-cap">Postgres · schema {ov.value?.self.schema ?? '…'}</span>
             </div>
-            <button class="icon-btn" aria-label="Trocar tema" title="Trocar tema" onClick={() => (theme.value = theme.value === 'dark' ? 'light' : 'dark')}>
+            <button
+              class="icon-btn lang-btn"
+              aria-label={tr('Mudar para inglês', 'Switch to Portuguese')}
+              title={tr('Mudar para inglês', 'Switch to Portuguese')}
+              onClick={() => (lang.value = lang.value === 'pt' ? 'en' : 'pt')}
+            >
+              {lang.value === 'pt' ? 'EN' : 'PT'}
+            </button>
+            <button class="icon-btn" aria-label={tr('Trocar tema', 'Toggle theme')} title={tr('Trocar tema', 'Toggle theme')} onClick={() => (theme.value = theme.value === 'dark' ? 'light' : 'dark')}>
               <Icon name={theme.value === 'dark' ? 'sun' : 'moon'} />
             </button>
           </div>
@@ -74,10 +83,10 @@ export function Shell({ children }: { children: ComponentChildren }) {
                   {me.value.name}
                 </span>
                 <span class="t-cap ellipsis" title={me.value.email}>
-                  {me.value.role === 'viewer' ? `Só leitura · ${me.value.email}` : me.value.email}
+                  {me.value.role === 'viewer' ? `${tr('Só leitura', 'Read only')} · ${me.value.email}` : me.value.email}
                 </span>
               </div>
-              <button class="icon-btn" aria-label="Sair" title="Sair" onClick={signOut}>
+              <button class="icon-btn" aria-label={tr('Sair', 'Sign out')} title={tr('Sair', 'Sign out')} onClick={signOut}>
                 <Icon name="log-out" />
               </button>
             </div>
@@ -96,7 +105,12 @@ export function Shell({ children }: { children: ComponentChildren }) {
             }}
           >
             <Icon name="magnifier" />
-            <input placeholder="Buscar job pelo id" value={q.value} onInput={(e) => (q.value = e.currentTarget.value)} aria-label="Buscar job pelo id" />
+            <input
+              placeholder={tr('Buscar job pelo id', 'Find a job by id')}
+              value={q.value}
+              onInput={(e) => (q.value = e.currentTarget.value)}
+              aria-label={tr('Buscar job pelo id', 'Find a job by id')}
+            />
             <span class="kbd">↵</span>
           </form>
           <LivePill />

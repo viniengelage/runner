@@ -4,13 +4,15 @@ import { go, param, setParams } from '../router.ts';
 import { byProject, project } from '../state.ts';
 import { Icon, OfflineBanner, Pill, Seg, Skel, StatePill } from '../ui.tsx';
 import type { IconName } from '../icons.ts';
+import { tr } from '../i18n.ts';
 
-const WINDOWS: [string, string][] = [
+const WINDOWS = (): [string, string][] => [
   ['900', '15 min'],
-  ['3600', '1 hora'],
-  ['86400', '24 horas'],
+  ['3600', tr('1 hora', '1 hour')],
+  ['86400', tr('24 horas', '24 hours')],
 ];
-const WINDOW_TEXT: Record<string, string> = { '900': 'Últimos 15 minutos', '3600': 'Última hora', '86400': 'Últimas 24 horas' };
+const windowText = (w: string) =>
+  ({ '900': tr('Últimos 15 minutos', 'Last 15 minutes'), '3600': tr('Última hora', 'Last hour'), '86400': tr('Últimas 24 horas', 'Last 24 hours') })[w];
 
 /** A tile icon per queue family, by the first word of its name. */
 export function queueIcon(queue: string): IconName {
@@ -42,29 +44,40 @@ export function OverviewPage() {
     <div class="content">
       <div class="head">
         <div class="hgroup">
-          <h1 class="t-title">Visão geral</h1>
+          <h1 class="t-title">{tr('Visão geral', 'Overview')}</h1>
           <span class="t-cap">
-            {WINDOW_TEXT[w]} · os números somam todos os projetos{project.value && `; as listas mostram só ${project.value}`}
+            {windowText(w)} · {tr('os números somam todos os projetos', 'numbers add up all projects')}
+            {project.value && tr(`; as listas mostram só ${project.value}`, `; lists show only ${project.value}`)}
           </span>
         </div>
-        <Seg value={w} options={WINDOWS} onChange={(v) => setParams({ w: v })} />
+        <Seg value={w} options={WINDOWS()} onChange={(v) => setParams({ w: v })} />
       </div>
       <OfflineBanner />
-      <section class="card summary" aria-label="Resumo">
-        <Stat label="Na fila" value={n(o.counts.pending)} sub={`${n(o.counts.retrying)} aguardando retry`} />
-        <Stat label="Rodando" value={n(o.counts.running)} sub={o.workers.length > 1 ? `em ${o.workers.length} instâncias` : 'em 1 instância'} />
-        <Stat label="Concluídos" value={n(o.window.completed)} sub={`${pct(o.window.first_try, o.window.completed)} na primeira tentativa`} />
-        <Stat label="Falharam" value={n(o.window.failed)} sub={`${n(o.counts.failed)} no total, esperando alguém olhar`} />
+      <section class="card summary" aria-label={tr('Resumo', 'Summary')}>
+        <Stat label={tr('Na fila', 'Queued')} value={n(o.counts.pending)} sub={tr(`${n(o.counts.retrying)} aguardando retry`, `${n(o.counts.retrying)} waiting to retry`)} />
+        <Stat
+          label={tr('Rodando', 'Running')}
+          value={n(o.counts.running)}
+          sub={o.workers.length > 1 ? tr(`em ${o.workers.length} instâncias`, `on ${o.workers.length} instances`) : tr('em 1 instância', 'on 1 instance')}
+        />
+        <Stat
+          label={tr('Concluídos', 'Completed')}
+          value={n(o.window.completed)}
+          sub={tr(`${pct(o.window.first_try, o.window.completed)} na primeira tentativa`, `${pct(o.window.first_try, o.window.completed)} on the first try`)}
+        />
+        <Stat label={tr('Falharam', 'Failed')} value={n(o.window.failed)} sub={tr(`${n(o.counts.failed)} no total, esperando alguém olhar`, `${n(o.counts.failed)} in total, waiting for someone to look`)} />
       </section>
       <div class="cols">
         <section class="card">
           <div class="card-head">
-            <span class="t-body-s">Jobs recentes</span>
-            <span class="t-cap">Do mais novo para o mais antigo</span>
-            <a class="link" href="#/jobs">Ver todos</a>
+            <span class="t-body-s">{tr('Jobs recentes', 'Recent jobs')}</span>
+            <span class="t-cap">{tr('Do mais novo para o mais antigo', 'Newest first')}</span>
+            <a class="link" href="#/jobs">
+              {tr('Ver todos', 'See all')}
+            </a>
           </div>
           {recent.length === 0 ? (
-            <p class="empty t-cap">Nenhum job deste projeto ainda.</p>
+            <p class="empty t-cap">{tr('Nenhum job deste projeto ainda.', 'No jobs for this project yet.')}</p>
           ) : (
             <div class="rows">
               {recent.map((j) => (
@@ -76,18 +89,20 @@ export function OverviewPage() {
         <div class="stack">
           <section class="card" style={{ display: 'flex', flexDirection: 'column', gap: '12px' }}>
             <div class="card-head" style={{ justifyContent: 'space-between' }}>
-              <span class="t-body-s">Vazão</span>
-              <span class="t-cap" style={{ flex: 'none' }}>jobs por segundo</span>
+              <span class="t-body-s">{tr('Vazão', 'Throughput')}</span>
+              <span class="t-cap" style={{ flex: 'none' }}>
+                {tr('jobs por segundo', 'jobs per second')}
+              </span>
             </div>
             <div style={{ display: 'flex', gap: '8px', alignItems: 'center' }}>
               <span class="t-title">{n1(now)}</span>
               <span class="t-cap">
-                agora · pico de {n1(rate(peak))} às {when(peak.at)}
+                {tr(`agora · pico de ${n1(rate(peak))} às ${when(peak.at)}`, `now · peak of ${n1(rate(peak))} at ${when(peak.at)}`)}
               </span>
             </div>
-            <div class="bars" role="img" aria-label="Jobs concluídos e falhas por intervalo">
+            <div class="bars" role="img" aria-label={tr('Jobs concluídos e falhas por intervalo', 'Completed and failed jobs per interval')}>
               {o.throughput.map((b) => (
-                <div title={`${when(b.at)}: ${b.completed} concluídos, ${b.failed} falhas`}>
+                <div title={tr(`${when(b.at)}: ${b.completed} concluídos, ${b.failed} falhas`, `${when(b.at)}: ${b.completed} completed, ${b.failed} failed`)}>
                   {b.failed > 0 && <i class="f" style={{ height: `${(b.failed / max) * 88}px` }} />}
                   {b.completed > 0 && <i style={{ height: `${(b.completed / max) * 88}px` }} />}
                 </div>
@@ -95,19 +110,23 @@ export function OverviewPage() {
             </div>
             <div class="legend t-cap" style={{ justifyContent: 'space-between' }}>
               <div class="legend">
-                <span>Concluídos</span>
-                <span class="f">Falhas</span>
+                <span>{tr('Concluídos', 'Completed')}</span>
+                <span class="f">{tr('Falhas', 'Failures')}</span>
               </div>
-              {WINDOW_TEXT[w]?.toLowerCase()}
+              {windowText(w)?.toLowerCase()}
             </div>
           </section>
           <section class="card">
             <div class="card-head" style={{ justifyContent: 'space-between' }}>
-              <span class="t-body-s">Filas</span>
-              <a class="link" href="#/queues">Gerenciar</a>
+              <span class="t-body-s">{tr('Filas', 'Queues')}</span>
+              <a class="link" href="#/queues">
+                {tr('Gerenciar', 'Manage')}
+              </a>
             </div>
             {busy.length === 0 ? (
-              <p class="t-cap" style={{ padding: '10px 0' }}>Nenhuma fila com jobs agora.</p>
+              <p class="t-cap" style={{ padding: '10px 0' }}>
+                {tr('Nenhuma fila com jobs agora.', 'No queue has jobs right now.')}
+              </p>
             ) : (
               <div class="rows">
                 {busy.map((q) => (
@@ -132,7 +151,7 @@ const Stat = ({ label, value, sub }: { label: string; value: string; sub: string
 
 export function JobRow({ job: j }: { job: Job }) {
   const took = j.started_at && j.finished_at ? duration(new Date(j.finished_at).getTime() - new Date(j.started_at).getTime()) : j.state === 'running' && j.started_at ? duration(Date.now() - new Date(j.started_at).getTime()) : '—';
-  const at = j.state === 'pending' && new Date(j.run_at) > new Date() ? `volta ${ago(j.run_at)}` : ago(j.finished_at ?? j.started_at ?? j.created_at);
+  const at = j.state === 'pending' && new Date(j.run_at) > new Date() ? tr(`volta ${ago(j.run_at)}`, `runs ${ago(j.run_at)}`) : ago(j.finished_at ?? j.started_at ?? j.created_at);
   return (
     <div class="row click" onClick={() => go('/jobs', { job: j.id })}>
       <span class="tile">
@@ -147,12 +166,12 @@ export function JobRow({ job: j }: { job: Job }) {
       </div>
       <StatePill job={j} />
       <span class="t-cap" style={{ width: '48px' }}>
-        {j.attempts - j.step_base} de {j.max_attempts}
+        {j.attempts - j.step_base} {tr('de', 'of')} {j.max_attempts}
       </span>
       <span class="t-cap" style={{ width: '56px' }}>{took}</span>
       <span class="t-cap" style={{ width: '84px' }}>{at}</span>
       <span style={{ width: '92px', textAlign: 'right' }}>
-        {canChange.value && j.state === 'failed' && <span class="link">Tentar de novo</span>}
+        {canChange.value && j.state === 'failed' && <span class="link">{tr('Tentar de novo', 'Retry')}</span>}
       </span>
     </div>
   );
@@ -166,18 +185,18 @@ function QueueLine({ q }: { q: QueueStat }) {
         <div class="grow" style={{ flex: 1, display: 'flex', flexDirection: 'column', gap: '2px', minWidth: '0px' }}>
           <span class="t-body-m fg ellipsis">{q.name}</span>
           <span class="t-cap">
-            {n(q.running)} rodando · {n(q.pending)} na fila
+            {tr(`${n(q.running)} rodando · ${n(q.pending)} na fila`, `${n(q.running)} running · ${n(q.pending)} queued`)}
           </span>
         </div>
         {q.concurrency === null ? (
-          <span class="t-cap">{q.rate_limit !== null ? rateLabel(q.rate_limit, q.rate_period_ms!) : q.key_concurrency !== null ? `${q.key_concurrency} por chave` : 'Sem limite'}</span>
+          <span class="t-cap">{q.rate_limit !== null ? rateLabel(q.rate_limit, q.rate_period_ms!) : q.key_concurrency !== null ? tr(`${q.key_concurrency} por chave`, `${q.key_concurrency} per key`) : tr('Sem limite', 'No limit')}</span>
         ) : full ? (
           <Pill tone="warning">
-            No limite · {q.running} de {q.concurrency}
+            {tr(`No limite · ${q.running} de ${q.concurrency}`, `At the limit · ${q.running} of ${q.concurrency}`)}
           </Pill>
         ) : (
           <span class="t-cap">
-            {q.running} de {q.concurrency}
+            {q.running} {tr('de', 'of')} {q.concurrency}
           </span>
         )}
       </div>
@@ -235,16 +254,24 @@ function Loading() {
 
 function FirstUse() {
   const steps: [string, string, string][] = [
-    ['Crie um projeto', 'Ele guarda a API key, o segredo de assinatura e a URL que recebe os jobs.', 'runner project create meu-app \\\n  --endpoint https://meu-app.com/jobs'],
-    ['Receba jobs no seu app', 'O handler do SDK verifica a assinatura e chama a função de cada fila.', "Bun.serve({ fetch: runner.handler({\n  'email.send': (p, job) => enviar(p) }) })"],
-    ['Enfileire o primeiro job', 'Ele aparece aqui em menos de um segundo.', "await runner.enqueue('email.send',\n  { to: 'ana@exemplo.com' })"],
+    [
+      tr('Crie um projeto', 'Create a project'),
+      tr('Ele guarda a API key, o segredo de assinatura e a URL que recebe os jobs.', 'It holds the API key, the signing secret and the URL that receives the jobs.'),
+      'runner project create my-app \\\n  --endpoint https://my-app.com/jobs',
+    ],
+    [
+      tr('Receba jobs no seu app', 'Receive jobs in your app'),
+      tr('O handler do SDK verifica a assinatura e chama a função de cada fila.', "The SDK's handler checks the signature and calls each queue's function."),
+      "Bun.serve({ fetch: runner.handler({\n  'email.send': (p, job) => send(p) }) })",
+    ],
+    [tr('Enfileire o primeiro job', 'Enqueue the first job'), tr('Ele aparece aqui em menos de um segundo.', 'It shows up here in under a second.'), "await runner.enqueue('email.send',\n  { to: 'ana@example.com' })"],
   ];
   return (
     <div class="content">
       <div class="head">
         <div class="hgroup">
-          <h1 class="t-title">Visão geral</h1>
-          <span class="t-cap">Nenhum job ainda</span>
+          <h1 class="t-title">{tr('Visão geral', 'Overview')}</h1>
+          <span class="t-cap">{tr('Nenhum job ainda', 'No jobs yet')}</span>
         </div>
       </div>
       <OfflineBanner />
@@ -254,12 +281,14 @@ function FirstUse() {
             <Icon name="sparkle" size={20} />
           </span>
           <div style={{ flex: 1, display: 'flex', flexDirection: 'column', gap: '2px' }}>
-            <span class="t-body-s">O runner está no ar e esperando o primeiro job</span>
-            <span class="t-cap">São três passos. O guia completo está em docs/integration.md, no repositório do runner.</span>
+            <span class="t-body-s">{tr('O runner está no ar e esperando o primeiro job', 'The runner is up and waiting for its first job')}</span>
+            <span class="t-cap">
+              {tr('São três passos. O guia completo está em docs/integration.md, no repositório do runner.', "Three steps. The full guide is docs/integration.md, in the runner's repository.")}
+            </span>
           </div>
           <a class="btn primary" href="#/projects">
             <Icon name="folder" />
-            Ver projetos
+            {tr('Ver projetos', 'See projects')}
           </a>
         </div>
         <hr style={{ border: '0px', borderTop: '1px solid var(--divider)' }} />

@@ -1,5 +1,6 @@
 // Fumadocs UI strings in pt-BR, keyed as fumadocs-ui/dist/.translations lists them.
 export const ptBR: Record<string, string> = {
+  displayName: 'Português',
   'Back to Home(404 not found page)': 'Voltar ao início',
   'Close Search(search dialog)(aria-label)': 'Fechar busca',
   'Close Sidebar(aria-label)': 'Fechar menu',

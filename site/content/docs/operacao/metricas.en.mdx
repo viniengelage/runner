@@ -1,0 +1,36 @@
+---
+title: Metrics
+description: /metrics in Prometheus format and suggested alerts.
+---
+
+`GET /metrics` responds in the Prometheus text format. With `RUNNER_METRICS_TOKEN` set, it requires `Authorization: Bearer <token>`.
+
+| Metric | Type | Source |
+|---|---|---|
+| `runner_job_attempts_total{queue,outcome}` | counter | this instance: `completed`, `retried`, `failed`, `discarded`, `step` |
+| `runner_job_duration_seconds{queue}` | histogram | this instance, from claim to result |
+| `runner_worker_busy`, `runner_worker_capacity` | gauge | this instance |
+| `runner_jobs{project,queue,state}` | gauge | database: ready, running and final failures |
+| `runner_jobs_scheduled{project,queue}` | gauge | database: pending jobs that are not due yet |
+| `runner_queue_oldest_ready_seconds{project,queue}` | gauge | database: how long the oldest ready job has been waiting |
+| `runner_build_info{version}` | gauge | the running version |
+
+Database metrics are the same on every instance: aggregate instance metrics with `sum`, and database metrics with `max by (project, queue)`. They only read states that have a partial index, so collection stays cheap with millions of completed jobs.
+
+## Suggested alerts
+
+```txt
+# the queue is falling behind: the oldest ready job has been waiting for more than 5 min
+max by (project, queue) (runner_queue_oldest_ready_seconds) > 300
+
+# final failures increasing
+max by (project, queue) (runner_jobs{state="failed"})
+  - max by (project, queue) (runner_jobs{state="failed"} offset 1h) > 0
+
+# workers saturated
+sum(runner_worker_busy) / sum(runner_worker_capacity) > 0.9
+```
+
+<Callout type="warn" title="PgBouncer">
+  Notifications between instances use `LISTEN`, which needs a session connection. Behind a PgBouncer in *transaction* mode, the runner keeps working, but at the polling pace.
+</Callout>

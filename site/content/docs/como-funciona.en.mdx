@@ -1,0 +1,49 @@
+---
+title: How it works
+description: The path of a job, from enqueue to the app's response.
+---
+
+```
+app ──POST /v1/jobs (API key)──▶ runner ──writes──▶ Postgres
+                                   │
+                    worker claims the job (SKIP LOCKED)
+                                   │
+app ◀──POST <endpoint> (signed)────┘
+    └── 2xx = completed · other status, network error or timeout = failed
+```
+
+1. **Enqueue.** Your app calls `POST /v1/jobs` (or `runner.enqueue`). The job becomes a row in the `jobs` table, in `pending`, with `run_at` set to now or to the requested date.
+2. **Claim.** Each runner instance has a pool of workers. They claim due jobs with `SELECT ... FOR UPDATE SKIP LOCKED`: two instances never take the same job, and neither waits for the other. Queue limits (concurrency, rate limit) are checked in the same transaction.
+3. **Deliver.** The worker sends a `POST` to the project's endpoint with the job envelope, signed with HMAC. While it waits, it renews the job's **lease** every few seconds.
+4. **Record.** The app's response decides the next state: `2xx` completes, `5xx`/`408`/`429` schedules a retry with backoff, any other `4xx` fails for good. Each attempt is stored in `job_attempts`.
+
+## States
+
+```
+pending ──▶ running ──▶ completed
+   ▲           │
+   └── retry ──┤ (retryable failure and attempts left)
+               ├──▶ failed      (no attempts left or final failure)
+               └──▶ cancelled
+```
+
+## When something goes wrong
+
+| Situation | What happens |
+|---|---|
+| The app responds `500` | Retry with exponential backoff and jitter, up to `max_attempts`. |
+| The app does not respond within the timeout | Retry. The app may have done the work: that is why idempotency matters. |
+| The runner instance dies midway | The lease expires (30 s) and the reaper of any other instance puts the job back in the queue. |
+| An instance freezes and comes back later | Its result is discarded: each attempt carries a fencing token (`attempts`), and only the current attempt can write. |
+| Postgres restarts | Workers reconnect; nothing is lost, because all state is in the database. |
+
+## Multiple instances
+
+Run as many as you want pointing to the same Postgres. There is no leader and no coordination outside the database:
+
+- claiming uses `SKIP LOCKED`;
+- cron uses a row lock plus an idempotency key per firing, so each time slot becomes a single job;
+- queue limits count the jobs of all instances;
+- new jobs wake up workers in other instances via `LISTEN/NOTIFY`, with polling as a fallback.
+
+The reason behind each choice is in the repository's decisions (`docs/decisions`).

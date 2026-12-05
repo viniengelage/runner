@@ -1,0 +1,33 @@
+---
+title: Command line
+description: The commands of the runner binary.
+---
+
+All of them read `DATABASE_URL` and `RUNNER_SCHEMA` from the environment.
+
+| Command | |
+|---|---|
+| `runner serve` | Applies the migrations and starts the API, the dashboard, the workers and the scheduler. |
+| `runner migrate` | Only applies the migrations. |
+| `runner health` | Exits with 0 if the local runner responds (for `HEALTHCHECK`). |
+| `runner version` | The binary version. |
+
+## Projects
+
+| Command | |
+|---|---|
+| `runner project create <slug> [name] [--endpoint URL]` | Creates the project and prints the API key, only once, to stdout (`KEY=$(runner project create ...)`). |
+| `runner project endpoint <slug> <url>` | Changes the delivery endpoint. |
+| `runner project secret <slug>` | Prints the signing secret. |
+
+The special endpoint `simulate://` uses a fake handler that reads `sleep_ms`, `fail` and `panic` from the payload. Use it to test the runner without an app.
+
+## Dashboard users
+
+| Command | |
+|---|---|
+| `runner user add <email> [name] [--role viewer\|operator] [--password-stdin]` | Creates the account. Without `--password-stdin`, it generates and prints the password. |
+| `runner user role <email> <role>` | Changes the role. |
+| `runner user password <email> [--password-stdin]` | Changes the password and ends the sessions. |
+| `runner user list` | Lists the accounts and roles. |
+| `runner user remove <email>` | Removes the account. |

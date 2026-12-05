@@ -31,10 +31,10 @@ Bun.serve({
 |---|---|
 | `job.id` | Id do job. Sua chave de idempotência. |
 | `job.queue` | A fila. |
-| `job.attempt` | Começa em 1. Com [passos](/docs/guias/passos), conta as tentativas do passo atual. |
+| `job.attempt` | Começa em 1. Com [passos](/pt/docs/guias/passos), conta as tentativas do passo atual. |
 | `job.createdAt` | Quando foi enfileirado. |
 | `job.signal` | Aborta quando o runner desiste (timeout). Passe adiante para `fetch` e drivers. |
-| `job.step` | [Passos duráveis](/docs/guias/passos). |
+| `job.step` | [Passos duráveis](/pt/docs/guias/passos). |
 
 ## Resultados
 
@@ -68,4 +68,4 @@ Um `SELECT` antes de agir não basta: duas entregas simultâneas passam pelas du
 
 ## Timeout
 
-Cada tentativa espera a resposta por `timeoutMs` (padrão do runner: 30 s, máximo 15 min). Para trabalho mais longo que isso, divida em [passos](/docs/guias/passos) ou em vários jobs.
+Cada tentativa espera a resposta por `timeoutMs` (padrão do runner: 30 s, máximo 15 min). Para trabalho mais longo que isso, divida em [passos](/pt/docs/guias/passos) ou em vários jobs.

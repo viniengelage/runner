@@ -1,0 +1,53 @@
+---
+title: Durable steps
+description: Long flows that survive failures, deploys and waits of days.
+---
+
+A job that "fetches data, charges, waits a day and sends the reminder" starts over if it fails midway, and charges again. With steps, each stage runs once and its result is stored in the runner:
+
+```ts
+'report.build': async ({ officeId }, job) => {
+  const rows = await job.step.run('fetch', () => loadRows(officeId));
+  await job.step.run('charge', () => billing.charge(officeId, rows.length));
+  await job.step.sleep('cool-down', 24 * 3600_000);
+  await job.step.run('follow-up', () => remind(officeId));
+},
+```
+
+If `charge` fails, the retry skips `fetch` (the result comes from the runner) and only tries `charge`. If the app restarts during the `sleep`, the new process continues at `follow-up`.
+
+## The tools
+
+| | |
+|---|---|
+| `job.step.run(id, fn)` | Runs `fn` once and stores the return value. An exception retries only this step. |
+| `job.step.sleep(id, ms)` | Pauses the job without holding a worker or a connection. |
+| `job.step.sleepUntil(id, date)` | Pauses until a date. |
+
+## How it works
+
+The handler is called again for each new step:
+
+1. The request carries the completed steps and their results.
+2. `step.run` for a completed step returns the stored result without running `fn`.
+3. The first new step runs, and the call ends there: the SDK responds with the result and the runner stores it.
+4. The runner calls again right away (or at the end of the `sleep`), now with one more completed step.
+5. When the handler reaches the end, the job becomes `completed`.
+
+Recording a step is fenced like the end of an attempt: an old call, from an instance that froze, cannot write.
+
+## Rules
+
+- **Unique, stable ids.** Renaming a step in a flow that is in progress makes it run again. The same id twice in a job is a final error.
+- **Side effects only inside steps.** Code outside `step.run` runs on every call.
+- **Results go through JSON**: a `Date` comes back as a string. Up to 1 MiB per result and 1000 steps per job.
+- **Attempts count per step.** `maxAttempts: 3` gives each step three attempts, and `job.attempt` is the attempt of the current step.
+- **`Promise.all` works, but in sequence**: one new step per call.
+
+<Callout title="Still at least once">
+  If the app dies after the side effect and before responding, that step runs again. Steps shrink what repeats from "the whole job" to "one step"; for critical side effects, keep idempotency inside the step.
+</Callout>
+
+## In the dashboard
+
+The job page lists the steps with their results, the sleep in progress ("Sleeping until…") and each call to the app.

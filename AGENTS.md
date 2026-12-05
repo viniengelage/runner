@@ -19,7 +19,7 @@
 | `migrations/` | SQL embutido, aplicado em ordem. **Nunca edite uma migração já commitada**: crie outra |
 | `sdks/typescript` | SDK (cliente + handler da Fetch API), sem dependências |
 | `web/` | painel em Preact (decisão 009). `bun run build` gera `internal/dashboard/static/`, que é commitado |
-| `site/` | site de docs (Fumadocs, export estático), fora da imagem. O protocolo vem de `docs/protocol.md` por include |
+| `site/` | site de docs em pt e en (Fumadocs, export estático, `/pt` e `/en`), fora da imagem. O protocolo em pt vem de `docs/protocol.md` por include |
 | `design/` | `Runner.fig` (OpenPencil) e `design-system.md`: as telas e os tokens que o painel segue |
 | `docs/protocol.md` | contrato HTTP, fonte de verdade para SDKs |
 | `docs/decisions/`, `docs/notes/` | o porquê de cada fase e o que os laboratórios mostraram |
@@ -30,8 +30,9 @@
 - Comentário só para o porquê ou uma restrição invisível no código, nunca para repetir o que a linha faz. Histórico de bugs vai para `docs/notes/`, não para o código.
 - Toda garantia de concorrência tem um teste que a quebra quando a proteção é desligada (veja `TestSchedulerFiresOnce`, `internal/queue/claim_test.go`). Mantenha esse padrão.
 - O runner é um produto independente (decisão 001): nada específico de um cliente no código.
+- Painel e site em pt-BR e inglês. No painel, todo texto visível passa por `tr('pt', 'en')` (`web/src/i18n.ts`), com os dois idiomas lado a lado; datas e números pelos formatadores de `format.ts`, que seguem o idioma. No site, cada página `x.mdx` tem a sua `x.en.mdx`, com os mesmos slugs.
 - Painel: tokens só do `design/design-system.md`, a cor de marca só em ação principal, item ativo, foco e link. No Preact 11, número em `style` não ganha `px`: escreva `'8px'`.
-- Mudou o protocolo? Atualize `docs/protocol.md`, `internal/protocol` e o SDK juntos, com o vetor de teste nos dois lados.
+- Mudou o protocolo? Atualize `docs/protocol.md`, `internal/protocol` e o SDK juntos, com o vetor de teste nos dois lados, e a tradução em `site/content/docs/referencia/protocolo.en.mdx`.
 
 ## Antes de dizer que funciona
 

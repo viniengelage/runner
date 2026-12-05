@@ -183,6 +183,8 @@ code, pre { font: inherit; font-variant-ligatures: none; }
 .btn:disabled { opacity: 0.6; cursor: default; }
 .icon-btn { width: 32px; height: 32px; border-radius: 999px; display: grid; place-items: center; color: var(--fg-muted); }
 .icon-btn:hover { background: var(--surface-subtle); }
+.lang-btn { font-size: 11px; line-height: 16px; font-weight: 600; letter-spacing: 0.04em; }
+.login-top { display: flex; align-items: center; justify-content: space-between; }
 .chip {
   display: inline-flex; align-items: center; gap: 6px; height: 32px; padding: 0 12px; border-radius: 999px;
   border: 1px solid var(--border); background: var(--surface); font-size: 12px; line-height: 16px; position: relative;

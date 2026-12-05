@@ -33,4 +33,4 @@ await runner.enqueue('digest.send', { userId }, { dedupKey: `digest:${userId}`, 
 - Com janela, também conta um job criado dentro dela que já terminou (cancelados não contam).
 - Com as duas chaves no mesmo pedido, a deduplicação é conferida primeiro.
 
-Nenhuma das duas substitui a idempotência **no handler**: o mesmo job ainda pode ser entregue duas vezes. Veja [Receber jobs](/docs/guias/receber#idempotência).
+Nenhuma das duas substitui a idempotência **no handler**: o mesmo job ainda pode ser entregue duas vezes. Veja [Receber jobs](/pt/docs/guias/receber#idempotência).

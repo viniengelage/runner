@@ -1,0 +1,36 @@
+---
+title: Queue limits
+description: Concurrency, per-key concurrency and rate limit, counted across all instances.
+---
+
+```ts
+await runner.setConcurrency('invoices.submit', 2);
+
+await runner.configureQueue('ai.generate', {
+  concurrency: 10,                            // at most 10 running
+  keyConcurrency: 1,                          // 1 per concurrencyKey at a time
+  rateLimit: { limit: 60, periodMs: 60_000 }, // at most 60 started per minute
+});
+
+await runner.enqueue('ai.generate', { officeId: 42 }, { concurrencyKey: 'office:42' });
+```
+
+All limits apply **to all runner instances combined**, not per process. Three instances with `concurrency: 2` run 2 jobs from the queue, not 6.
+
+| Limit | |
+|---|---|
+| `concurrency` | At most N jobs from the queue running at the same time. |
+| `keyConcurrency` | At most N running **per `concurrencyKey`**. Use it for "one job per customer at a time" without one queue per customer. Jobs without a key only follow the other limits. |
+| `rateLimit` | At most `limit` jobs **started** every `periodMs`. It is a token bucket: it accepts bursts of up to `limit` and refills gradually. Retries also count. |
+
+Only the fields you pass change; `null` removes a limit. The queue does not need to exist first. In the dashboard, under **Queues**, an operator can change the limits on the spot.
+
+## Fairness between queues
+
+Across queues without limits, the runner picks jobs in **round-robin**: the oldest from each queue, then the second from each, and so on. A queue with 100 thousand jobs piled up does not make another queue wait for them.
+
+## When to use each
+
+- **Third-party API with a quota** ("60 per minute"): `rateLimit`.
+- **Resource that handles little load** (a legacy database, a local model): `concurrency`.
+- **One customer must not take over the queue** or **two jobs for the same record must not run together**: `keyConcurrency` with `concurrencyKey`.

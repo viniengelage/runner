@@ -36,11 +36,11 @@ const job = await runner.enqueue('email.send', { to, template: 'welcome' }, {
 | `maxAttempts` | `3` | Total de tentativas, a primeira incluída (1 a 100). |
 | `retryDelayMs` | `1000` | Base do backoff exponencial. `0` retenta na hora. |
 | `timeoutMs` | do runner (30 s) | Quanto esperar a resposta do app em cada tentativa. |
-| `runAt` | agora | Não roda antes desta data. Veja [Agendar](/docs/guias/agendar). |
+| `runAt` | agora | Não roda antes desta data. Veja [Agendar](/pt/docs/guias/agendar). |
 | `delayMs` | | Atalho para `runAt = agora + delayMs`. |
 | `idempotencyKey` | | A mesma chave devolve o mesmo job, para sempre. |
-| `dedupKey`, `dedupWindowMs` | | Junta pedidos parecidos num job só. Veja [Deduplicação](/docs/guias/deduplicacao). |
-| `concurrencyKey` | | Agrupa jobs para o limite por chave da fila. Veja [Limites](/docs/guias/limites). |
+| `dedupKey`, `dedupWindowMs` | | Junta pedidos parecidos num job só. Veja [Deduplicação](/pt/docs/guias/deduplicacao). |
+| `concurrencyKey` | | Agrupa jobs para o limite por chave da fila. Veja [Limites](/pt/docs/guias/limites). |
 
 ## Retentar o próprio enqueue
 
@@ -68,4 +68,4 @@ curl -X POST $RUNNER_URL/v1/jobs -H "Authorization: Bearer $KEY" \
   -d '{"queue": "email.send", "payload": {"to": "ana@exemplo.com"}, "max_attempts": 5}'
 ```
 
-Todos os campos estão na [referência da API](/docs/referencia/api).
+Todos os campos estão na [referência da API](/pt/docs/referencia/api).

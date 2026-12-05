@@ -3,6 +3,7 @@ import { api, canChange, usePoll, type QueueStat } from '../api.ts';
 import { n, rateLabel } from '../format.ts';
 import { byProject } from '../state.ts';
 import { Icon, OfflineBanner, Pill, Skel } from '../ui.tsx';
+import { tr } from '../i18n.ts';
 
 export function QueuesPage() {
   const queues = usePoll<QueueStat[]>('/api/queues');
@@ -13,19 +14,27 @@ export function QueuesPage() {
     <div class="content">
       <div class="head">
         <div class="hgroup">
-          <h1 class="t-title">Filas</h1>
-          <span class="t-cap">Uma fila aparece com o primeiro job. O limite vale para todas as instâncias somadas.</span>
+          <h1 class="t-title">{tr('Filas', 'Queues')}</h1>
+          <span class="t-cap">
+            {tr('Uma fila aparece com o primeiro job. O limite vale para todas as instâncias somadas.', 'A queue shows up with its first job. The limit counts all instances together.')}
+          </span>
         </div>
       </div>
       <OfflineBanner />
       <section class="card table">
         <div class="row thead" style={{ gap: '16px' }}>
-          <span style={{ flex: 1 }}>Fila</span>
-          <span style={{ width: '200px' }}>Rodando agora</span>
-          <span style={{ width: '72px' }} class="num">Na fila</span>
-          <span style={{ width: '72px' }} class="num">Em retry</span>
-          <span style={{ width: '80px' }} class="num">Falhas 1 h</span>
-          <span style={{ width: '120px' }}>Limite</span>
+          <span style={{ flex: 1 }}>{tr('Fila', 'Queue')}</span>
+          <span style={{ width: '200px' }}>{tr('Rodando agora', 'Running now')}</span>
+          <span style={{ width: '72px' }} class="num">
+            {tr('Na fila', 'Queued')}
+          </span>
+          <span style={{ width: '72px' }} class="num">
+            {tr('Em retry', 'Retrying')}
+          </span>
+          <span style={{ width: '80px' }} class="num">
+            {tr('Falhas 1 h', 'Failed 1 h')}
+          </span>
+          <span style={{ width: '120px' }}>{tr('Limite', 'Limit')}</span>
           <span style={{ width: '56px' }} />
         </div>
         {!rows ? (
@@ -40,8 +49,8 @@ export function QueuesPage() {
           ))
         ) : rows.length === 0 ? (
           <div class="empty">
-            <span class="t-body-s">Nenhuma fila ainda</span>
-            <span class="t-cap">Uma fila aparece quando o app enfileira o primeiro job nela.</span>
+            <span class="t-body-s">{tr('Nenhuma fila ainda', 'No queues yet')}</span>
+            <span class="t-cap">{tr('Uma fila aparece quando o app enfileira o primeiro job nela.', 'A queue shows up when the app enqueues its first job in it.')}</span>
           </div>
         ) : (
           <div class="rows">
@@ -55,8 +64,8 @@ export function QueuesPage() {
                   </div>
                   <div style={{ width: '200px', display: 'flex', flexDirection: 'column', gap: '6px' }}>
                     <div style={{ display: 'flex', gap: '8px', alignItems: 'center' }}>
-                      <span class="fg">{q.concurrency === null ? n(q.running) : `${q.running} de ${q.concurrency}`}</span>
-                      {full && <Pill tone="warning">No limite</Pill>}
+                      <span class="fg">{q.concurrency === null ? n(q.running) : `${q.running} ${tr('de', 'of')} ${q.concurrency}`}</span>
+                      {full && <Pill tone="warning">{tr('No limite', 'At the limit')}</Pill>}
                     </div>
                     {q.concurrency !== null && (
                       <div class="meter">
@@ -69,15 +78,15 @@ export function QueuesPage() {
                   <span class={`num ${q.failed_last_hour ? 'danger' : 'subtle'}`} style={{ width: '80px' }}>{n(q.failed_last_hour)}</span>
                   <div style={{ width: '120px', display: 'flex', flexDirection: 'column', gap: '2px' }}>
                     <span class={q.concurrency === null ? 'muted' : ''}>
-                      {q.concurrency === null ? 'Sem limite' : `Até ${q.concurrency}`}
+                      {q.concurrency === null ? tr('Sem limite', 'No limit') : tr(`Até ${q.concurrency}`, `Up to ${q.concurrency}`)}
                     </span>
-                    {q.key_concurrency !== null && <span class="t-cap">{q.key_concurrency} por chave</span>}
+                    {q.key_concurrency !== null && <span class="t-cap">{tr(`${q.key_concurrency} por chave`, `${q.key_concurrency} per key`)}</span>}
                     {q.rate_limit !== null && <span class="t-cap">{rateLabel(q.rate_limit, q.rate_period_ms!)}</span>}
                   </div>
                   <span style={{ width: '56px', textAlign: 'right' }}>
                     {canChange.value && (
                       <button class="link" onClick={() => (editing.value = q)}>
-                        Alterar
+                        {tr('Alterar', 'Change')}
                       </button>
                     )}
                   </span>
@@ -88,7 +97,11 @@ export function QueuesPage() {
         )}
       </section>
       <div class="note t-cap">
-        <Icon name="info" />O app também define limites pelo SDK (runner.configureQueue). Limite por chave e ritmo vêm só de lá. A última alteração vale, venha de onde vier.
+        <Icon name="info" />
+        {tr(
+          'O app também define limites pelo SDK (runner.configureQueue). Limite por chave e ritmo vêm só de lá. A última alteração vale, venha de onde vier.',
+          'The app also sets limits through the SDK (runner.configureQueue). Per-key limits and rates come only from there. The latest change wins, wherever it comes from.',
+        )}
       </div>
       {editing.value && <LimitSheet q={editing.value} onClose={() => (editing.value = null)} />}
     </div>
@@ -104,7 +117,7 @@ function LimitSheet({ q, onClose }: { q: QueueStat; onClose: () => void }) {
   const save = async () => {
     const v = Number(value.value);
     if (limited.value && (!Number.isInteger(v) || v < 1 || v > 10000)) {
-      error.value = 'Use um número inteiro de 1 a 10.000.';
+      error.value = tr('Use um número inteiro de 1 a 10.000.', 'Use a whole number from 1 to 10,000.');
       return;
     }
     busy.value = true;
@@ -121,45 +134,48 @@ function LimitSheet({ q, onClose }: { q: QueueStat; onClose: () => void }) {
   };
 
   return (
-    <section class="sheet" role="dialog" aria-label="Limite de concorrência">
+    <section class="sheet" role="dialog" aria-label={tr('Limite de concorrência', 'Concurrency limit')}>
       <div class="sheet-head">
         <div style={{ flex: 1, display: 'flex', flexDirection: 'column', gap: '2px' }}>
-          <span class="t-body-s">Limite de concorrência</span>
+          <span class="t-body-s">{tr('Limite de concorrência', 'Concurrency limit')}</span>
           <span class="t-cap">
             {q.name} · {q.project_slug}
           </span>
         </div>
-        <button class="icon-btn" aria-label="Fechar" onClick={onClose}>
+        <button class="icon-btn" aria-label={tr('Fechar', 'Close')} onClick={onClose}>
           <Icon name="x" />
         </button>
       </div>
       <div class="sheet-body">
         <span style={{ color: 'var(--fg-body)' }}>
-          Quantos jobs desta fila podem rodar ao mesmo tempo, somando todas as instâncias. Os que passarem do limite esperam na fila.
+          {tr(
+            'Quantos jobs desta fila podem rodar ao mesmo tempo, somando todas as instâncias. Os que passarem do limite esperam na fila.',
+            'How many jobs of this queue may run at once, across all instances. Those over the limit wait in the queue.',
+          )}
         </span>
         <div class="now">
           <div>
-            <span class="t-cap">Rodando agora</span>
-            <span class="t-body-s">{q.concurrency === null ? n(q.running) : `${q.running} de ${q.concurrency}`}</span>
+            <span class="t-cap">{tr('Rodando agora', 'Running now')}</span>
+            <span class="t-body-s">{q.concurrency === null ? n(q.running) : `${q.running} ${tr('de', 'of')} ${q.concurrency}`}</span>
           </div>
           <div>
-            <span class="t-cap">Na fila</span>
+            <span class="t-cap">{tr('Na fila', 'Queued')}</span>
             <span class="t-body-s">{n(q.pending)}</span>
           </div>
           <div>
-            <span class="t-cap">Falhas na última hora</span>
+            <span class="t-cap">{tr('Falhas na última hora', 'Failures in the last hour')}</span>
             <span class={`t-body-s${q.failed_last_hour ? ' danger' : ''}`}>{n(q.failed_last_hour)}</span>
           </div>
         </div>
         <div style={{ display: 'flex', flexDirection: 'column', gap: '8px' }}>
-          <span class="t-cap-s">Limite</span>
+          <span class="t-cap-s">{tr('Limite', 'Limit')}</span>
           <label class={`radio${!limited.value ? ' on' : ''}`}>
             <input type="radio" name="limit" checked={!limited.value} onChange={() => (limited.value = false)} />
-            <span>Sem limite</span>
+            <span>{tr('Sem limite', 'No limit')}</span>
           </label>
           <label class={`radio${limited.value ? ' on' : ''}`}>
             <input type="radio" name="limit" checked={limited.value} onChange={() => (limited.value = true)} />
-            <span style={{ flex: 1 }}>No máximo</span>
+            <span style={{ flex: 1 }}>{tr('No máximo', 'At most')}</span>
             <input
               class="field"
               style={{ width: '88px' }}
@@ -172,15 +188,15 @@ function LimitSheet({ q, onClose }: { q: QueueStat; onClose: () => void }) {
                 value.value = e.currentTarget.value;
                 error.value = '';
               }}
-              aria-label="Limite"
+              aria-label={tr('Limite', 'Limit')}
             />
-            <span>ao mesmo tempo</span>
+            <span>{tr('ao mesmo tempo', 'at once')}</span>
           </label>
           {error.value && <span class="t-cap danger">{error.value}</span>}
           {(q.key_concurrency !== null || q.rate_limit !== null) && (
             <span class="t-cap">
-              Também valem, definidos pelo app:{' '}
-              {[q.key_concurrency !== null && `${q.key_concurrency} por chave`, q.rate_limit !== null && rateLabel(q.rate_limit, q.rate_period_ms!)]
+              {tr('Também valem, definidos pelo app:', 'Also in force, set by the app:')}{' '}
+              {[q.key_concurrency !== null && tr(`${q.key_concurrency} por chave`, `${q.key_concurrency} per key`), q.rate_limit !== null && rateLabel(q.rate_limit, q.rate_period_ms!)]
                 .filter(Boolean)
                 .join(' · ')}
               .
@@ -192,17 +208,20 @@ function LimitSheet({ q, onClose }: { q: QueueStat; onClose: () => void }) {
           <div>
             {effect(q, limited.value ? Number(value.value) : null) && <span class="t-body-m">{effect(q, limited.value ? Number(value.value) : null)}</span>}
             <span class="t-cap" style={{ color: 'inherit' }}>
-              Diminuir o limite não interrompe o que já está rodando: os novos esperam até sobrar vaga.
+              {tr(
+                'Diminuir o limite não interrompe o que já está rodando: os novos esperam até sobrar vaga.',
+                'Lowering the limit does not stop what is already running: new ones wait for a free slot.',
+              )}
             </span>
           </div>
         </div>
       </div>
       <div class="sheet-foot">
         <button class="btn" onClick={onClose}>
-          Cancelar
+          {tr('Cancelar', 'Cancel')}
         </button>
         <button class="btn primary" disabled={busy.value} onClick={save}>
-          Salvar limite
+          {tr('Salvar limite', 'Save limit')}
         </button>
       </div>
     </section>
@@ -216,13 +235,20 @@ function effect(q: QueueStat, limit: number | null): string | null {
   const was = q.concurrency === null ? q.pending : Math.max(0, Math.min(q.pending, q.concurrency - q.running));
   if (limit !== null && limit < q.running) {
     const k = q.running - limit;
-    return `Com ${limit}, nenhum job novo começa até ${k === 1 ? '1 terminar' : `${k} terminarem`}`;
+    return tr(
+      `Com ${limit}, nenhum job novo começa até ${k === 1 ? '1 terminar' : `${k} terminarem`}`,
+      `With ${limit}, no new job starts until ${k === 1 ? '1 finishes' : `${k} finish`}`,
+    );
   }
   if (start > was) {
     const k = start - was;
     // Without a limit, how many start depends on free worker slots, not on the queue.
-    if (limit === null) return `Sem limite, ${k === 1 ? 'o job que espera pode' : `os ${k} jobs que esperam podem`} começar assim que houver instância livre`;
-    return `Com ${limit}, mais ${k === 1 ? '1 job começa' : `${k} jobs começam`} assim que você salvar`;
+    if (limit === null)
+      return tr(
+        `Sem limite, ${k === 1 ? 'o job que espera pode' : `os ${k} jobs que esperam podem`} começar assim que houver instância livre`,
+        `Without a limit, ${k === 1 ? 'the waiting job can' : `the ${k} waiting jobs can`} start as soon as an instance is free`,
+      );
+    return tr(`Com ${limit}, mais ${k === 1 ? '1 job começa' : `${k} jobs começam`} assim que você salvar`, `With ${limit}, ${k === 1 ? '1 more job starts' : `${k} more jobs start`} as soon as you save`);
   }
   return null;
 }
