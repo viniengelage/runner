@@ -14,7 +14,8 @@
 | `internal/dispatch` | `worker.Handler` de produção: POST assinado para o endpoint do projeto |
 | `internal/users` | contas do painel, papéis, sessões e limite de login compartilhado (decisão 010); criadas por `runner user add` |
 | `internal/schedule` | cron sem líder (row lock + idempotency key) |
-| `internal/httpapi` | API `/v1` (Bearer API key) e `/api` do painel (sessão por cookie, `session.go`) |
+| `internal/httpapi` | API `/v1` (Bearer API key), `/api` do painel (sessão por cookie, `session.go`) e o servidor MCP em `/mcp` (`mcp.go`, decisão 012) |
+| `internal/docs`, `embed.go` | as páginas de `site/content/docs` embutidas no binário, com busca, para o MCP |
 | `internal/protocol` | contrato com os apps: envelope e assinatura. Mudou aqui, é breaking change |
 | `migrations/` | SQL embutido, aplicado em ordem. **Nunca edite uma migração já commitada**: crie outra |
 | `sdks/typescript` | SDK (cliente + handler da Fetch API), sem dependências |

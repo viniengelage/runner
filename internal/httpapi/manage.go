@@ -277,7 +277,7 @@ func (m *manage) claimExperiment(w http.ResponseWriter, r *http.Request) {
 }
 
 func (m *manage) listQueues(w http.ResponseWriter, r *http.Request) {
-	list, err := m.Store.QueueStats(r.Context())
+	list, err := m.Store.QueueStats(r.Context(), "")
 	if err != nil {
 		internalError(w, m.Logger, err)
 		return

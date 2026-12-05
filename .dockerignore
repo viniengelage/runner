@@ -1,11 +1,13 @@
 .git
 bin
 dist
-docs
+docs/*
+!docs/protocol.md
 sdks
 **/node_modules
 .DS_Store
 .claude
-site
+site/*
+!site/content
 web
 design

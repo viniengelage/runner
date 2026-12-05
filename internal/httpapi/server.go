@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/jackc/pgx/v5/pgxpool"
+	"github.com/viniengelage/runner/internal/docs"
 	"github.com/viniengelage/runner/internal/metrics"
 	"github.com/viniengelage/runner/internal/notify"
 	"github.com/viniengelage/runner/internal/queue"
@@ -37,6 +38,10 @@ type Deps struct {
 	Metrics      *metrics.Jobs
 	Gauges       []metrics.Gauge
 	MetricsToken string
+
+	// Docs and Version feed the MCP server at /mcp.
+	Docs    *docs.Set
+	Version string
 }
 
 func NewHandler(d Deps) http.Handler {
@@ -58,6 +63,12 @@ func NewHandler(d Deps) http.Handler {
 		mux.Handle("GET /v1/schedules/{key}", auth(getSchedule(d.Schedules, d.Logger)))
 		mux.Handle("PUT /v1/schedules/{key}", auth(putSchedule(d.Schedules, d.Logger)))
 		mux.Handle("DELETE /v1/schedules/{key}", auth(deleteSchedule(d.Schedules, d.Logger)))
+	}
+
+	mcpH := mcpHandler(d)
+	// GET and DELETE get the SDK's 405 (stateless), not the dashboard.
+	for _, m := range []string{"POST", "GET", "DELETE"} {
+		mux.Handle(m+" /mcp", mcpH)
 	}
 
 	registerManage(mux, d)

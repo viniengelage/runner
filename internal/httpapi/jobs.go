@@ -58,6 +58,38 @@ func validateOptions(o queue.Options) string {
 	return ""
 }
 
+// check fills defaults and validates an enqueue, for the API and the MCP
+// server alike. It returns an error code and message, or "" when valid.
+func (req *enqueueRequest) check() (code, msg string) {
+	if req.Queue == "" {
+		req.Queue = "default"
+	}
+	if !queuePattern.MatchString(req.Queue) {
+		return "invalid_queue", "queue must be lowercase letters, digits, '.', '_' or '-', up to 64 characters"
+	}
+	if len(req.Payload) == 0 {
+		req.Payload = json.RawMessage("{}")
+	}
+	if msg := validateOptions(req.Options); msg != "" {
+		return "invalid_options", msg
+	}
+	switch {
+	case req.DelayMS != nil && req.RunAt != nil:
+		return "invalid_options", "send run_at or delay_ms, not both"
+	case req.DelayMS != nil:
+		if *req.DelayMS < 0 || time.Duration(*req.DelayMS)*time.Millisecond > maxDelay {
+			return "invalid_options", "delay_ms must be between 0 and one year"
+		}
+		at := nowUTC().Add(time.Duration(*req.DelayMS) * time.Millisecond)
+		req.RunAt = &at
+	case req.RunAt != nil && req.RunAt.After(nowUTC().Add(maxDelay)):
+		return "invalid_options", "run_at must be within one year"
+	}
+	// A run_at in the past is fine: the job is simply due right away.
+	req.ScheduleID = nil
+	return "", ""
+}
+
 func enqueueJob(store *queue.Store, logger *slog.Logger) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		r.Body = http.MaxBytesReader(w, r.Body, maxBodyBytes)
@@ -69,17 +101,6 @@ func enqueueJob(store *queue.Store, logger *slog.Logger) http.HandlerFunc {
 			writeError(w, http.StatusBadRequest, "invalid_body", err.Error())
 			return
 		}
-		if req.Queue == "" {
-			req.Queue = "default"
-		}
-		if !queuePattern.MatchString(req.Queue) {
-			writeError(w, http.StatusBadRequest, "invalid_queue",
-				"queue must be lowercase letters, digits, '.', '_' or '-', up to 64 characters")
-			return
-		}
-		if len(req.Payload) == 0 {
-			req.Payload = json.RawMessage("{}")
-		}
 		// The key may come in the body or in the Idempotency-Key header (the
 		// IETF draft name, also used by Stripe). Both at once must agree.
 		if h := r.Header.Get("Idempotency-Key"); h != "" {
@@ -89,27 +110,10 @@ func enqueueJob(store *queue.Store, logger *slog.Logger) http.HandlerFunc {
 			}
 			req.IdempotencyKey = &h
 		}
-		if msg := validateOptions(req.Options); msg != "" {
-			writeError(w, http.StatusBadRequest, "invalid_options", msg)
+		if code, msg := req.check(); msg != "" {
+			writeError(w, http.StatusBadRequest, code, msg)
 			return
 		}
-		switch {
-		case req.DelayMS != nil && req.RunAt != nil:
-			writeError(w, http.StatusBadRequest, "invalid_options", "send run_at or delay_ms, not both")
-			return
-		case req.DelayMS != nil:
-			if *req.DelayMS < 0 || time.Duration(*req.DelayMS)*time.Millisecond > maxDelay {
-				writeError(w, http.StatusBadRequest, "invalid_options", "delay_ms must be between 0 and one year")
-				return
-			}
-			at := nowUTC().Add(time.Duration(*req.DelayMS) * time.Millisecond)
-			req.RunAt = &at
-		case req.RunAt != nil && req.RunAt.After(nowUTC().Add(maxDelay)):
-			writeError(w, http.StatusBadRequest, "invalid_options", "run_at must be within one year")
-			return
-		}
-		// A run_at in the past is fine: the job is simply due right away.
-		req.ScheduleID = nil
 
 		job, created, err := store.Enqueue(r.Context(), projectID(r), req.Queue, req.Payload, req.Options)
 		switch {

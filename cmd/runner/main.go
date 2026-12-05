@@ -19,10 +19,12 @@ import (
 
 	"golang.org/x/sync/errgroup"
 
+	"github.com/viniengelage/runner"
 	"github.com/viniengelage/runner/internal/config"
 	"github.com/viniengelage/runner/internal/dashboard"
 	"github.com/viniengelage/runner/internal/db"
 	"github.com/viniengelage/runner/internal/dispatch"
+	"github.com/viniengelage/runner/internal/docs"
 	"github.com/viniengelage/runner/internal/httpapi"
 	"github.com/viniengelage/runner/internal/metrics"
 	"github.com/viniengelage/runner/internal/notify"
@@ -160,6 +162,10 @@ func serve(ctx context.Context, cfg config.Config, logger *slog.Logger) error {
 		Wake:            wake,
 		Metrics:         jobMetrics,
 	}, logger)
+	docSet, err := docs.Load(runner.Docs)
+	if err != nil {
+		return fmt.Errorf("embedded docs: %w", err)
+	}
 	handler := httpapi.NewHandler(httpapi.Deps{
 		Pool:        pool,
 		Store:       store,
@@ -179,6 +185,8 @@ func serve(ctx context.Context, cfg config.Config, logger *slog.Logger) error {
 			{Name: "runner_worker_capacity", Help: "Jobs this instance can run at once (RUNNER_WORKER_CONCURRENCY).", Value: func() float64 { return float64(cfg.WorkerConcurrency) }},
 		},
 		MetricsToken: cfg.MetricsToken,
+		Docs:         docSet,
+		Version:      buildVersion(),
 	})
 
 	// errgroup runs the components and ties their fates: if one fails (say,

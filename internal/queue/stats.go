@@ -160,6 +160,55 @@ func (s *Store) Recent(ctx context.Context, state string, limit int) ([]JobRow, 
 	return pgx.CollectRows(rows, pgx.RowToStructByName[JobRow])
 }
 
+// JobFilter narrows List. Empty fields match everything.
+type JobFilter struct {
+	State string
+	Queue string
+	Limit int
+}
+
+// List returns one project's jobs, newest first.
+func (s *Store) List(ctx context.Context, projectID string, f JobFilter) ([]Job, error) {
+	rows, err := s.pool.Query(ctx, `
+		SELECT `+columns+`
+		FROM jobs
+		WHERE project_id = $1 AND ($2 = '' OR state = $2) AND ($3 = '' OR queue = $3)
+		ORDER BY created_at DESC, id DESC
+		LIMIT $4`, projectID, f.State, f.Queue, f.Limit)
+	if err != nil {
+		return nil, err
+	}
+	return pgx.CollectRows(rows, pgx.RowToStructByName[Job])
+}
+
+// Failure is one kind of final failure: jobs of a queue that ended with the
+// same error, so "300 failures" reads as "two causes".
+type Failure struct {
+	Queue   string    `db:"queue" json:"queue"`
+	Error   string    `db:"error" json:"error"`
+	Count   int       `db:"count" json:"count"`
+	LastAt  time.Time `db:"last_at" json:"last_at"`
+	LastJob string    `db:"last_job" json:"last_job_id"`
+}
+
+// Failures groups a project's final failures since `since` by queue and
+// error. Errors are cut at 200 characters: past that, messages that differ
+// only in an id still group together.
+func (s *Store) Failures(ctx context.Context, projectID string, since time.Duration, limit int) ([]Failure, error) {
+	rows, err := s.pool.Query(ctx, `
+		SELECT queue, left(coalesce(last_error, ''), 200) AS error, count(*)::int AS count,
+		       max(finished_at) AS last_at, (array_agg(id::text ORDER BY finished_at DESC))[1] AS last_job
+		FROM jobs
+		WHERE project_id = $1 AND state = 'failed' AND finished_at > now() - make_interval(secs => $2)
+		GROUP BY 1, 2
+		ORDER BY count DESC, last_at DESC
+		LIMIT $3`, projectID, since.Seconds(), limit)
+	if err != nil {
+		return nil, err
+	}
+	return pgx.CollectRows(rows, pgx.RowToStructByName[Failure])
+}
+
 func (s *Store) GetAny(ctx context.Context, id string) (JobRow, error) {
 	var uuid pgtype.UUID
 	if err := uuid.Scan(id); err != nil {
@@ -223,7 +272,8 @@ type QueueStat struct {
 
 // QueueStats lists every queue that has a limit or a job that is unfinished
 // or finished in the last hour. Older queues with neither drop off the list.
-func (s *Store) QueueStats(ctx context.Context) ([]QueueStat, error) {
+// An empty projectID means every project.
+func (s *Store) QueueStats(ctx context.Context, projectID string) ([]QueueStat, error) {
 	rows, err := s.pool.Query(ctx, `
 		WITH live AS (
 			SELECT project_id, queue AS name,
@@ -232,7 +282,8 @@ func (s *Store) QueueStats(ctx context.Context) ([]QueueStat, error) {
 			       count(*) FILTER (WHERE state = 'pending' AND last_error IS NOT NULL) AS retrying,
 			       count(*) FILTER (WHERE state = 'failed' AND finished_at > now() - interval '1 hour') AS failed_hour
 			FROM jobs
-			WHERE state IN ('pending', 'running') OR finished_at > now() - interval '1 hour'
+			WHERE (state IN ('pending', 'running') OR finished_at > now() - interval '1 hour')
+			  AND ($1 = '' OR project_id::text = $1)
 			GROUP BY 1, 2
 		)
 		SELECT p.id AS project_id, p.slug AS project_slug, coalesce(l.name, q.name) AS name,
@@ -240,9 +291,9 @@ func (s *Store) QueueStats(ctx context.Context) ([]QueueStat, error) {
 		       coalesce(l.retrying, 0) AS retrying, coalesce(l.failed_hour, 0) AS failed_hour,
 		       q.concurrency, q.key_concurrency, q.rate_limit, q.rate_period_ms
 		FROM live l
-		FULL JOIN queues q ON q.project_id = l.project_id AND q.name = l.name
+		FULL JOIN (SELECT * FROM queues WHERE $1 = '' OR project_id::text = $1) q ON q.project_id = l.project_id AND q.name = l.name
 		JOIN projects p ON p.id = coalesce(l.project_id, q.project_id)
-		ORDER BY p.slug, name`)
+		ORDER BY p.slug, name`, projectID)
 	if err != nil {
 		return nil, err
 	}

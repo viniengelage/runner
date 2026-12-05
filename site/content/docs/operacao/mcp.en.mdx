@@ -1,0 +1,75 @@
+---
+title: MCP
+description: Agents read the docs and operate a project's queues through the built-in MCP server.
+---
+
+Every runner serves an [MCP](https://modelcontextprotocol.io) server at `POST /mcp` (Streamable HTTP, sessionless). An agent such as Claude Code, Cursor or Claude Desktop uses it to read this version's documentation and, with a project's API key, to see and operate that project's queues.
+
+## Connect
+
+Without a key, the docs only:
+
+```sh
+claude mcp add --transport http runner http://localhost:8080/mcp
+```
+
+With a project's API key (printed by `runner project create`), the project tools too:
+
+```sh
+claude mcp add --transport http runner http://localhost:8080/mcp \
+  --header "Authorization: Bearer rk_..."
+```
+
+In clients configured with JSON:
+
+```json
+{
+  "mcpServers": {
+    "runner": {
+      "type": "http",
+      "url": "http://localhost:8080/mcp",
+      "headers": { "Authorization": "Bearer rk_..." }
+    }
+  }
+}
+```
+
+An invalid key gets `401`. The server does not fall back to docs-only access on a wrong key, since that would look like a project with no queues.
+
+## Tools
+
+**Docs** (always there, in `pt` or `en`):
+
+| Tool | What it does |
+|---|---|
+| `search_docs` | word search, ignoring accents and case; returns the pages with the passage that matched |
+| `read_doc` | a whole page as Markdown |
+| `list_docs` | every page |
+
+The docs are embedded in the binary: the agent reads those of the version it is talking to, whether or not the site is online.
+
+**Project** (with an API key, the key's project only):
+
+| Tool | What it does |
+|---|---|
+| `queue_stats` | queues now: running, pending, retrying, final failures in the last hour, and limits |
+| `failure_summary` | final failures grouped by queue and error, most frequent first |
+| `list_jobs` | latest jobs, filtered by state and queue |
+| `get_job` | one job in full: payload, options, each attempt with its error and duration, and its steps |
+| `list_schedules` | crons, next runs and how the last run ended |
+| `enqueue_job` | enqueues a job, with `run_at`, `delay_ms`, idempotency and the other options |
+| `cancel_job` | cancels a pending or running job |
+| `retry_job` | gives a failed or cancelled job one more attempt |
+| `configure_queue` | changes a queue's limits (concurrency, per key, rate) |
+
+The last four change things and are marked so for the client, which usually asks for confirmation before calling them. The rights are those of the `/v1` API: whoever holds the key could already do the same over HTTP.
+
+## Example requests
+
+- "Why is the emails queue failing?" The agent calls `failure_summary`, then `get_job` on the group's latest job, and reads each attempt's error.
+- "Requeue the billing jobs that failed today on a timeout." `list_jobs` with `state: failed` and `queue`, then `retry_job` on each.
+- "How do I schedule a job for a date?" `search_docs` with "schedule date" and `read_doc` on `guias/agendar`.
+
+## In production
+
+The endpoint shares the API's port. Expose `/mcp` only where the API is already exposed, always behind TLS: the API key travels in each request's header.
