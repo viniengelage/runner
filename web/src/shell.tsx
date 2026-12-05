@@ -1,9 +1,9 @@
 import type { ComponentChildren } from 'preact';
 import { useSignal } from '@preact/signals';
-import { usePoll, type Overview, type Project } from './api.ts';
+import { api, me, usePoll, type Overview, type Project } from './api.ts';
 import { go, path } from './router.ts';
 import { project, theme } from './state.ts';
-import { Icon, LivePill, Pill } from './ui.tsx';
+import { BrandMark, Icon, LivePill, Pill } from './ui.tsx';
 import type { IconName } from './icons.ts';
 
 const NAV: [string, IconName, string][] = [
@@ -26,11 +26,7 @@ export function Shell({ children }: { children: ComponentChildren }) {
       <nav class="nav" aria-label="Principal">
         <div class="nav-top">
           <a class="brand" href="#/">
-            <span class="mark">
-              <svg width="14" height="14" viewBox="0 0 14 14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
-                <path d="M1 1l6 6-6 6M7.5 1l6 6-6 6" />
-              </svg>
-            </span>
+            <BrandMark />
             <span class="t-logo">Runner</span>
           </a>
           <label class="select">
@@ -57,16 +53,33 @@ export function Shell({ children }: { children: ComponentChildren }) {
           </div>
         </div>
         <div class="nav-foot">
-          <span class="dot-tile tone-success">
-            <i class="dot" />
-          </span>
-          <div style={{ flex: 1, display: 'flex', flexDirection: 'column', gap: '2px' }}>
-            <span class="t-body-s">{instances === 1 ? '1 instância ativa' : `${instances} instâncias ativas`}</span>
-            <span class="t-cap">Postgres · schema runner</span>
+          <div class="nav-row">
+            <span class="dot-tile tone-success">
+              <i class="dot" />
+            </span>
+            <div class="nav-text">
+              <span class="t-body-s">{instances === 1 ? '1 instância ativa' : `${instances} instâncias ativas`}</span>
+              <span class="t-cap">Postgres · schema runner</span>
+            </div>
+            <button class="icon-btn" aria-label="Trocar tema" title="Trocar tema" onClick={() => (theme.value = theme.value === 'dark' ? 'light' : 'dark')}>
+              <Icon name={theme.value === 'dark' ? 'sun' : 'moon'} />
+            </button>
           </div>
-          <button class="icon-btn" aria-label="Trocar tema" onClick={() => (theme.value = theme.value === 'dark' ? 'light' : 'dark')}>
-            <Icon name={theme.value === 'dark' ? 'sun' : 'moon'} />
-          </button>
+          <hr />
+          {me.value && (
+            <div class="nav-row">
+              <span class="dot-tile tone-neutral t-cap-s">{initials(me.value.name)}</span>
+              <div class="nav-text">
+                <span class="fg ellipsis" style={{ fontWeight: 500 }}>
+                  {me.value.name}
+                </span>
+                <span class="t-cap ellipsis">{me.value.email}</span>
+              </div>
+              <button class="icon-btn" aria-label="Sair" title="Sair" onClick={signOut}>
+                <Icon name="log-out" />
+              </button>
+            </div>
+          )}
         </div>
       </nav>
       <main class="main">
@@ -90,4 +103,17 @@ export function Shell({ children }: { children: ComponentChildren }) {
       </main>
     </div>
   );
+}
+
+function initials(name: string) {
+  const parts = name.trim().split(/\s+/);
+  return ((parts[0]?.[0] ?? '') + (parts.length > 1 ? (parts.at(-1)?.[0] ?? '') : '')).toUpperCase();
+}
+
+async function signOut() {
+  try {
+    await api('/api/auth/logout', { method: 'POST' });
+  } finally {
+    me.value = null;
+  }
 }

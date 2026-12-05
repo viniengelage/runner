@@ -3,10 +3,12 @@ package main
 import (
 	"context"
 	"fmt"
+	"io"
 	"log/slog"
 	"net/http"
 	"os"
 	"os/signal"
+	"slices"
 	"strings"
 	"syscall"
 	"time"
@@ -24,6 +26,7 @@ import (
 	"github.com/viniengelage/runner/internal/projects"
 	"github.com/viniengelage/runner/internal/queue"
 	"github.com/viniengelage/runner/internal/schedule"
+	"github.com/viniengelage/runner/internal/users"
 	"github.com/viniengelage/runner/internal/worker"
 )
 
@@ -37,7 +40,14 @@ commands:
                                create a project and print its API key
   project endpoint <slug> <url> set where the project's jobs are POSTed
                                (an http(s) URL, simulate:// or "" to unset)
-  project secret <slug>        print the secret the app uses to verify requests`
+  project secret <slug>        print the secret the app uses to verify requests
+  user add <email> [name] [--password-stdin]
+                               create a dashboard user; without --password-stdin
+                               a password is generated and printed
+  user password <email> [--password-stdin]
+                               set a new password and sign the user out everywhere
+  user remove <email>          delete a dashboard user
+  user list                    list dashboard users`
 
 func main() {
 	if len(os.Args) < 2 {
@@ -76,6 +86,8 @@ func run(ctx context.Context, args []string, logger *slog.Logger) error {
 		return serve(ctx, cfg, logger)
 	case "project":
 		return project(ctx, cfg, args[1:], logger)
+	case "user":
+		return user(ctx, cfg, args[1:], logger)
 	default:
 		return fmt.Errorf("unknown command %q\n\n%s", args[0], usage)
 	}
@@ -177,6 +189,111 @@ func project(ctx context.Context, cfg config.Config, args []string, logger *slog
 
 	default:
 		return fmt.Errorf("unknown project command %q\n\n%s", cmd, usage)
+	}
+}
+
+func user(ctx context.Context, cfg config.Config, args []string, logger *slog.Logger) error {
+	if len(args) == 0 {
+		return fmt.Errorf("usage: runner user add|password|remove|list ...")
+	}
+	if err := db.Migrate(ctx, cfg.DatabaseURL, cfg.Schema, logger); err != nil {
+		return err
+	}
+	pool, err := db.Connect(ctx, cfg.DatabaseURL, cfg.Schema)
+	if err != nil {
+		return err
+	}
+	defer pool.Close()
+
+	cmd, rest := args[0], args[1:]
+	fromStdin := false
+	if i := slices.Index(rest, "--password-stdin"); i >= 0 {
+		fromStdin = true
+		rest = slices.Delete(rest, i, i+1)
+	}
+	// password reads it from stdin, or generates one and prints it: the only
+	// line on stdout, so `PASS=$(runner user add ...)` works.
+	password := func() (string, error) {
+		if !fromStdin {
+			p := users.GeneratePassword()
+			fmt.Fprintln(os.Stderr, "password, shown only once:")
+			fmt.Println(p)
+			return p, nil
+		}
+		b, err := io.ReadAll(io.LimitReader(os.Stdin, 4096))
+		return strings.TrimRight(string(b), "\r\n"), err
+	}
+
+	switch cmd {
+	case "add":
+		if len(rest) < 1 || len(rest) > 2 {
+			return fmt.Errorf("usage: runner user add <email> [name] [--password-stdin]")
+		}
+		name := ""
+		if len(rest) == 2 {
+			name = rest[1]
+		}
+		// Validated before a generated password is printed for nothing.
+		if _, err := users.NormalizeEmail(rest[0]); err != nil {
+			return err
+		}
+		pw, err := password()
+		if err != nil {
+			return err
+		}
+		u, err := users.Create(ctx, pool, rest[0], name, pw)
+		if err != nil {
+			return err
+		}
+		fmt.Fprintf(os.Stderr, "user %s created; they can sign in to the dashboard now\n", u.Email)
+		return nil
+
+	case "password":
+		if len(rest) != 1 {
+			return fmt.Errorf("usage: runner user password <email> [--password-stdin]")
+		}
+		if _, err := users.NormalizeEmail(rest[0]); err != nil {
+			return err
+		}
+		pw, err := password()
+		if err != nil {
+			return err
+		}
+		if err := users.SetPassword(ctx, pool, rest[0], pw); err != nil {
+			return err
+		}
+		fmt.Fprintf(os.Stderr, "password of %s changed; their open sessions were ended\n", rest[0])
+		return nil
+
+	case "remove":
+		if len(rest) != 1 {
+			return fmt.Errorf("usage: runner user remove <email>")
+		}
+		if err := users.Delete(ctx, pool, rest[0]); err != nil {
+			return err
+		}
+		fmt.Fprintf(os.Stderr, "user %s removed\n", rest[0])
+		return nil
+
+	case "list":
+		list, err := users.List(ctx, pool)
+		if err != nil {
+			return err
+		}
+		for _, u := range list {
+			last := "never signed in"
+			if u.LastLoginAt != nil {
+				last = "last sign-in " + u.LastLoginAt.Local().Format("2006-01-02 15:04")
+			}
+			fmt.Printf("%s\t%s\t%s\n", u.Email, u.Name, last)
+		}
+		if len(list) == 0 {
+			fmt.Fprintln(os.Stderr, "no users yet: runner user add <email>")
+		}
+		return nil
+
+	default:
+		return fmt.Errorf("unknown user command %q\n\n%s", cmd, usage)
 	}
 }
 

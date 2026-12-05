@@ -112,3 +112,11 @@ export function cronText(expr: string): string {
   if (/^\d+$/.test(dom) && dow === '*') return `Dia ${dom}, às ${at}`;
   return expr;
 }
+
+export const BrandMark = () => (
+  <span class="mark">
+    <svg width="14" height="14" viewBox="0 0 14 14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+      <path d="M1 1l6 6-6 6M7.5 1l6 6-6 6" />
+    </svg>
+  </span>
+);

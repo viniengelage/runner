@@ -75,8 +75,26 @@ export interface Project {
   jobs: number;
 }
 
+export interface User {
+  id: string;
+  email: string;
+  name: string;
+}
+
+/** The signed-in user: undefined while checking, null when signed out. */
+export const me = signal<User | null | undefined>(undefined);
+
 /** When the API last answered, and whether the latest call failed. Drives the live pill. */
 export const conn = signal<{ lastOk: Date | null; failing: boolean }>({ lastOk: null, failing: false });
+
+export class ApiError extends Error {
+  constructor(
+    public status: number,
+    message: string,
+  ) {
+    super(message);
+  }
+}
 
 export async function api<T>(path: string, init?: RequestInit): Promise<T> {
   let res: Response;
@@ -88,7 +106,10 @@ export async function api<T>(path: string, init?: RequestInit): Promise<T> {
   }
   conn.value = { lastOk: new Date(), failing: false };
   const body = res.status === 204 ? null : await res.json();
-  if (!res.ok) throw new Error(body?.error?.message ?? res.statusText);
+  // Any 401 means the session is gone (expired, signed out elsewhere, password
+  // reset): back to the sign-in screen. The login call's own 401 is a wrong password.
+  if (res.status === 401 && path !== '/api/auth/login') me.value = null;
+  if (!res.ok) throw new ApiError(res.status, body?.error?.message ?? res.statusText);
   return body as T;
 }
 

@@ -25,6 +25,7 @@ func TestDashboardReadModels(t *testing.T) {
 		Logger: slog.New(slog.NewTextHandler(io.Discard, nil)),
 	}))
 	defer srv.Close()
+	client := signedIn(t, srv.URL, pool)
 
 	for range 3 {
 		if _, _, err := store.Enqueue(ctx, p.ID, "emails", json.RawMessage(`{}`), queue.Options{}); err != nil {
@@ -41,7 +42,7 @@ func TestDashboardReadModels(t *testing.T) {
 
 	get := func(path string, v any) {
 		t.Helper()
-		resp, err := http.Get(srv.URL + path)
+		resp, err := client.Get(srv.URL + path)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -87,7 +88,7 @@ func TestDashboardReadModels(t *testing.T) {
 
 	put := func(path, body string) int {
 		req, _ := http.NewRequest("PUT", srv.URL+path, strings.NewReader(body))
-		resp, err := http.DefaultClient.Do(req)
+		resp, err := client.Do(req)
 		if err != nil {
 			t.Fatal(err)
 		}

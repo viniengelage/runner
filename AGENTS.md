@@ -10,8 +10,9 @@
 | `internal/queue` | jobs no Postgres: enqueue, claim (SKIP LOCKED + limite por fila), finish com fencing, leases, reaper |
 | `internal/worker` | pool: claim → execute → Complete/Retry/Fail, heartbeat, retry com backoff |
 | `internal/dispatch` | `worker.Handler` de produção: POST assinado para o endpoint do projeto |
+| `internal/users` | contas do painel e sessões (decisão 010); criadas por `runner user add` |
 | `internal/schedule` | cron sem líder (row lock + idempotency key) |
-| `internal/httpapi` | API `/v1` (Bearer API key) e `/api` do painel (**sem auth**) |
+| `internal/httpapi` | API `/v1` (Bearer API key) e `/api` do painel (sessão por cookie, `session.go`) |
 | `internal/protocol` | contrato com os apps: envelope e assinatura. Mudou aqui, é breaking change |
 | `migrations/` | SQL embutido, aplicado em ordem. **Nunca edite uma migração já commitada**: crie outra |
 | `sdks/typescript` | SDK (cliente + handler da Fetch API), sem dependências |

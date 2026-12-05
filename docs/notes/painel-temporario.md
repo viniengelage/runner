@@ -4,7 +4,7 @@
 
 Um HTML único (`internal/dashboard/static/index.html`), sem build, embutido no binário com `go:embed`. Consulta a API de gestão (`/api/...`) a cada segundo. Serve para **ver** o que as fases fazem enquanto são construídas; na fase 9 vira o dashboard em React (decisão 004).
 
-> A API de gestão não tem autenticação ainda (fase 11). Não exponha o runner fora da rede local.
+> Desde a fase 11, a API de gestão pede sessão: entre pelo painel (`/`) e abra `/lab.html` em seguida (decisão 010).
 
 ## Ao vivo
 

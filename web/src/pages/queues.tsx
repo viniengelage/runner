@@ -128,10 +128,25 @@ function LimitSheet({ q, onClose }: { q: QueueStat; onClose: () => void }) {
         </button>
       </div>
       <div class="sheet-body">
-        <span class="t-cap">
-          Quantos jobs desta fila podem rodar ao mesmo tempo, somando todas as instâncias. Os que passarem do limite esperam na fila. Agora: {q.running} rodando.
+        <span style={{ color: 'var(--fg-body)' }}>
+          Quantos jobs desta fila podem rodar ao mesmo tempo, somando todas as instâncias. Os que passarem do limite esperam na fila.
         </span>
+        <div class="now">
+          <div>
+            <span class="t-cap">Rodando agora</span>
+            <span class="t-body-s">{q.concurrency === null ? n(q.running) : `${q.running} de ${q.concurrency}`}</span>
+          </div>
+          <div>
+            <span class="t-cap">Na fila</span>
+            <span class="t-body-s">{n(q.pending)}</span>
+          </div>
+          <div>
+            <span class="t-cap">Falhas na última hora</span>
+            <span class={`t-body-s${q.failed_last_hour ? ' danger' : ''}`}>{n(q.failed_last_hour)}</span>
+          </div>
+        </div>
         <div style={{ display: 'flex', flexDirection: 'column', gap: '8px' }}>
+          <span class="t-cap-s">Limite</span>
           <label class={`radio${!limited.value ? ' on' : ''}`}>
             <input type="radio" name="limit" checked={!limited.value} onChange={() => (limited.value = false)} />
             <span>Sem limite</span>
@@ -157,6 +172,15 @@ function LimitSheet({ q, onClose }: { q: QueueStat; onClose: () => void }) {
           </label>
           {error.value && <span class="t-cap danger">{error.value}</span>}
         </div>
+        <div class="banner tone-info" style={{ alignItems: 'flex-start' }}>
+          <Icon name="info" />
+          <div>
+            {effect(q, limited.value ? Number(value.value) : null) && <span class="t-body-m">{effect(q, limited.value ? Number(value.value) : null)}</span>}
+            <span class="t-cap" style={{ color: 'inherit' }}>
+              Diminuir o limite não interrompe o que já está rodando: os novos esperam até sobrar vaga.
+            </span>
+          </div>
+        </div>
       </div>
       <div class="sheet-foot">
         <button class="btn" onClick={onClose}>
@@ -168,4 +192,22 @@ function LimitSheet({ q, onClose }: { q: QueueStat; onClose: () => void }) {
       </div>
     </section>
   );
+}
+
+/** What saving `limit` does right away, in words; null when nothing changes. */
+function effect(q: QueueStat, limit: number | null): string | null {
+  if (limit !== null && (!Number.isInteger(limit) || limit < 1)) return null;
+  const start = limit === null ? q.pending : Math.min(q.pending, Math.max(0, limit - q.running));
+  const was = q.concurrency === null ? q.pending : Math.max(0, Math.min(q.pending, q.concurrency - q.running));
+  if (limit !== null && limit < q.running) {
+    const k = q.running - limit;
+    return `Com ${limit}, nenhum job novo começa até ${k === 1 ? '1 terminar' : `${k} terminarem`}`;
+  }
+  if (start > was) {
+    const k = start - was;
+    // Without a limit, how many start depends on free worker slots, not on the queue.
+    if (limit === null) return `Sem limite, ${k === 1 ? 'o job que espera pode' : `os ${k} jobs que esperam podem`} começar assim que houver instância livre`;
+    return `Com ${limit}, mais ${k === 1 ? '1 job começa' : `${k} jobs começam`} assim que você salvar`;
+  }
+  return null;
 }

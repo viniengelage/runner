@@ -13,7 +13,10 @@ import (
 
 type ctxKey int
 
-const projectIDKey ctxKey = iota
+const (
+	projectIDKey ctxKey = iota
+	userKey
+)
 
 // requireAPIKey resolves `Authorization: Bearer <key>` to a project and stores
 // its id in the request context for the handlers below.

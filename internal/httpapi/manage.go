@@ -18,29 +18,43 @@ import (
 	"github.com/viniengelage/runner/internal/queue"
 )
 
-// Management API used by the dashboard. It has NO authentication yet (phase 11):
-// keep the runner on a private network until then.
+// Management API used by the dashboard. Every route needs a session cookie
+// (POST /api/auth/login); CrossOriginProtection refuses state-changing
+// requests that a browser says came from another site.
 func registerManage(mux *http.ServeMux, d Deps) {
-	m := &manage{Deps: d}
-	mux.HandleFunc("GET /api/overview", m.overview)
-	mux.HandleFunc("GET /api/projects", m.listProjects)
-	mux.HandleFunc("POST /api/projects", m.createProject)
-	mux.HandleFunc("GET /api/jobs", m.listJobs)
-	mux.HandleFunc("GET /api/jobs/{id}", m.getJob)
-	mux.HandleFunc("POST /api/jobs/{id}/cancel", m.transition(m.Store.Cancel))
-	mux.HandleFunc("POST /api/jobs/{id}/retry", m.transition(m.Store.Requeue))
-	mux.HandleFunc("POST /api/jobs/batch", m.enqueueBatch)
-	mux.HandleFunc("POST /api/jobs/purge", m.purge)
-	mux.HandleFunc("GET /api/timeline", m.timeline)
-	mux.HandleFunc("GET /api/queues", m.listQueues)
-	mux.HandleFunc("PUT /api/projects/{project}/queues/{name}", m.putQueue)
-	mux.HandleFunc("GET /api/schedules", m.listSchedules)
-	mux.HandleFunc("POST /api/lab/claim", m.claimExperiment)
+	m := &manage{Deps: d, attempts: newAttempts()}
+	cop := http.NewCrossOriginProtection()
+	mux.Handle("POST /api/auth/login", cop.Handler(http.HandlerFunc(m.login)))
+	mux.Handle("POST /api/auth/logout", cop.Handler(http.HandlerFunc(m.logout)))
+
+	api := http.NewServeMux()
+	protected := cop.Handler(m.requireSession(api))
+	// One pattern per method: a method-less "/api/" would conflict with the
+	// dashboard's "GET /".
+	for _, method := range []string{"GET", "POST", "PUT", "DELETE"} {
+		mux.Handle(method+" /api/", protected)
+	}
+	api.HandleFunc("GET /api/auth/me", m.me)
+	api.HandleFunc("GET /api/overview", m.overview)
+	api.HandleFunc("GET /api/projects", m.listProjects)
+	api.HandleFunc("POST /api/projects", m.createProject)
+	api.HandleFunc("GET /api/jobs", m.listJobs)
+	api.HandleFunc("GET /api/jobs/{id}", m.getJob)
+	api.HandleFunc("POST /api/jobs/{id}/cancel", m.transition("cancel", m.Store.Cancel))
+	api.HandleFunc("POST /api/jobs/{id}/retry", m.transition("retry", m.Store.Requeue))
+	api.HandleFunc("POST /api/jobs/batch", m.enqueueBatch)
+	api.HandleFunc("POST /api/jobs/purge", m.purge)
+	api.HandleFunc("GET /api/timeline", m.timeline)
+	api.HandleFunc("GET /api/queues", m.listQueues)
+	api.HandleFunc("PUT /api/projects/{project}/queues/{name}", m.putQueue)
+	api.HandleFunc("GET /api/schedules", m.listSchedules)
+	api.HandleFunc("POST /api/lab/claim", m.claimExperiment)
 }
 
 type manage struct {
 	Deps
 	labRunning sync.Mutex
+	attempts   *attempts
 }
 
 func (m *manage) overview(w http.ResponseWriter, r *http.Request) {
@@ -122,7 +136,7 @@ func (m *manage) getJob(w http.ResponseWriter, r *http.Request) {
 
 // transition lets the dashboard cancel or retry any job: it looks up the
 // job's project first, since the store methods are scoped by project.
-func (m *manage) transition(op func(ctx context.Context, projectID, id string) (queue.Job, error)) http.HandlerFunc {
+func (m *manage) transition(name string, op func(ctx context.Context, projectID, id string) (queue.Job, error)) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		row, err := m.Store.GetAny(r.Context(), r.PathValue("id"))
 		if err != nil {
@@ -130,6 +144,9 @@ func (m *manage) transition(op func(ctx context.Context, projectID, id string) (
 			return
 		}
 		job, err := op(r.Context(), row.ProjectID, row.ID)
+		if err == nil {
+			m.audit(r, "job "+name, "job", job.ID, "queue", job.Queue)
+		}
 		writeTransition(w, m.Logger, job, err)
 	}
 }
@@ -277,6 +294,13 @@ func (m *manage) putQueue(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	q, err := m.Store.SetQueue(r.Context(), r.PathValue("project"), name, req.Concurrency)
+	if err == nil {
+		limit := "none"
+		if req.Concurrency != nil {
+			limit = strconv.Itoa(*req.Concurrency)
+		}
+		m.audit(r, "queue limit set", "project", r.PathValue("project"), "queue", name, "concurrency", limit)
+	}
 	// 22P02: not a uuid; 23503: no such project.
 	if pgErr := (*pgconn.PgError)(nil); errors.As(err, &pgErr) && (pgErr.Code == "22P02" || pgErr.Code == "23503") {
 		writeError(w, http.StatusNotFound, "not_found", "project not found")
@@ -311,4 +335,10 @@ func decode(w http.ResponseWriter, r *http.Request, v any) bool {
 		return false
 	}
 	return true
+}
+
+// audit logs a change made from the dashboard with who made it.
+func (m *manage) audit(r *http.Request, msg string, args ...any) {
+	u, _ := currentUser(r)
+	m.Logger.Info("dashboard: "+msg, append([]any{"user", u.Email}, args...)...)
 }

@@ -117,7 +117,10 @@ code, pre { font: inherit; font-variant-ligatures: none; }
 }
 .select .icon { color: var(--fg-muted); }
 .select select { position: absolute; inset: 0; opacity: 0; cursor: pointer; }
-.nav-foot { display: flex; align-items: center; gap: 10px; padding: 0 8px; }
+.nav-foot { display: flex; flex-direction: column; gap: 12px; }
+.nav-foot > hr { border: 0; border-top: 1px solid var(--divider); }
+.nav-row { display: flex; align-items: center; gap: 10px; padding: 0 8px; }
+.nav-text { flex: 1; display: flex; flex-direction: column; gap: 2px; min-width: 0; }
 .dot-tile { width: 32px; height: 32px; border-radius: 999px; display: grid; place-items: center; }
 .dot { width: 8px; height: 8px; border-radius: 999px; background: currentColor; }
 
@@ -232,3 +235,22 @@ code, pre { font: inherit; font-variant-ligatures: none; }
 .radio { display: flex; align-items: center; gap: 10px; padding: 12px; border: 1px solid var(--border); border-radius: 10px; cursor: pointer; }
 .radio.on { border-color: var(--brand-accent); background: var(--brand-tint); }
 .radio input { accent-color: var(--brand); }
+
+/* Sign-in */
+.login { min-height: 100vh; display: grid; place-items: center; padding: 24px; }
+.login-col { width: 400px; max-width: 100%; display: flex; flex-direction: column; gap: 24px; }
+.login-col .brand { padding: 0 4px; }
+.login form { display: flex; flex-direction: column; gap: 20px; padding: 24px; }
+.login label { display: flex; flex-direction: column; gap: 6px; font-size: 12px; line-height: 16px; font-weight: 500; color: var(--fg-body); }
+.login .field { font-size: 14px; color: var(--fg); }
+.login .field:focus { outline: none; border-color: var(--brand-accent); box-shadow: 0 0 0 1px var(--brand-accent); }
+.pw { position: relative; display: flex; }
+.pw .field { padding-right: 44px; }
+.pw .icon-btn { position: absolute; right: 4px; top: 4px; }
+.login .btn.primary { justify-content: center; }
+.login-help { display: flex; gap: 10px; padding: 0 4px; color: var(--fg-muted); }
+.login-help > div { display: flex; flex-direction: column; gap: 6px; flex: 1; }
+.login-help code { font: inherit; font-size: 12px; line-height: 16px; color: var(--fg-body); background: var(--surface); border: 1px solid var(--border); border-radius: 7px; padding: 8px 10px; font-variant-ligatures: none; }
+.now { display: flex; padding: 16px; border-radius: 10px; background: var(--surface-subtle); }
+.now > div { flex: 1; display: flex; flex-direction: column; gap: 2px; }
+.radio .field { height: 32px; border-radius: 7px; }

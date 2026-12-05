@@ -52,4 +52,4 @@ O painel pergunta ao servidor a cada segundo, e os workers perguntam ao banco a 
 
 ## 8. Painel aberto → fase 11
 
-A `/api` não tem autenticação. A fase 11 traz login, sessões e papéis.
+Resolvido em parte: a fase 11 trouxe login e sessões (decisão 010). Papéis e times continuam faltando.

@@ -27,7 +27,7 @@
 |---|---|---|
 | I1 | **MUST** tornar idempotente todo efeito colateral do handler, usando `job.id` (um `UNIQUE` no banco ou o `Idempotency-Key` do provedor). | Entrega pelo menos uma vez. Os laboratórios das fases 3 e 4 mostraram o job rodando 3 vezes sem isso. |
 | I2 | **MUST** derivar a `idempotencyKey` do `enqueue` daquilo que causou o job (`invoice:42:submit`), nunca de um valor aleatório gerado a cada chamada. | Uma chave aleatória não deduplica nada. |
-| I3 | **NEVER** expor a porta do runner (8080) fora da rede interna. | O painel e a API de gestão (`/api/*`) **ainda não têm autenticação**. |
+| I3 | **NEVER** expor a porta do runner (8080) na internet sem HTTPS na frente. | O painel pede login (decisão 010), mas a senha e o cookie de sessão só ficam protegidos com TLS. Prefira rede interna ou túnel. |
 | I4 | **NEVER** expor publicamente o endpoint que recebe jobs sem verificar a assinatura. `runner.handler` já verifica, então não monte um handler à mão. | Qualquer um poderia disparar jobs. |
 | I5 | **MUST** lançar `PermanentError` para falhas que um retry não resolve (payload inválido, registro apagado), e erro comum para o resto. | Erro comum é retentado até `maxAttempts`. |
 | I6 | **NEVER** fazer o handler esperar mais que o `timeoutMs` do job (padrão `RUNNER_DISPATCH_TIMEOUT`, 30 s). Passe `job.signal` para `fetch` e verifique-o em laços longos. | Quando o tempo acaba, o runner desiste e retenta, mas o handler continua rodando. Junto com I1, isso evita trabalho em dobro. |
@@ -182,7 +182,7 @@ Os dois são idempotentes, então podem rodar a cada boot ou num sync periódico
 
 ## 6. Observar
 
-O painel fica em `http://runner:8080/`, sem autenticação, então acesse só por túnel ou rede interna. Pelo banco:
+O painel fica em `http://runner:8080/` e pede login. Crie a conta com `docker compose exec runner runner user add <e-mail>`; a senha gerada aparece uma única vez. Pelo banco:
 
 ```sql
 -- estado por fila na última hora

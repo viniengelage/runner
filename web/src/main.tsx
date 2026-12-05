@@ -1,4 +1,6 @@
 import { render } from 'preact';
+import { api, me, type User } from './api.ts';
+import { LoginPage } from './pages/login.tsx';
 import { path } from './router.ts';
 import { Shell } from './shell.tsx';
 import { OverviewPage } from './pages/overview.tsx';
@@ -17,6 +19,8 @@ const PAGES: Record<string, () => preact.JSX.Element> = {
 };
 
 function App() {
+  if (me.value === undefined) return null;
+  if (me.value === null) return <LoginPage />;
   const Page = PAGES[path.value] ?? OverviewPage;
   return (
     <Shell>
@@ -24,5 +28,16 @@ function App() {
     </Shell>
   );
 }
+
+// Until the API answers, nothing is drawn: no flash of the sign-in screen
+// for someone who has a session.
+async function boot() {
+  try {
+    me.value = await api<User>('/api/auth/me');
+  } catch {
+    if (me.value === undefined) setTimeout(boot, 2000);
+  }
+}
+boot();
 
 render(<App />, document.getElementById('app')!);

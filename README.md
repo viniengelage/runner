@@ -12,7 +12,8 @@ Requer Go 1.27+ e Docker.
 
 ```sh
 make dev     # sobe o Postgres, aplica migrations e inicia em :8080
-open http://localhost:8080   # painel (temporário, sem autenticação)
+echo -n "uma-senha-longa" | go run ./cmd/runner user add voce@empresa.com --password-stdin
+open http://localhost:8080   # painel
 make test    # testes (com -race)
 make psql    # shell no schema do runner
 ```
@@ -74,7 +75,14 @@ Bun.serve({ fetch: runner.handler({ 'email.send': (p, job) => send(p) }) });
 
 Em `http://localhost:8080/`: visão geral, jobs (com o histórico de tentativas e "Tentar de novo"), filas (com o limite editável), agendamentos e projetos, em claro e escuro. O código está em `web/` (Preact, decisão 009). Para mexer: `cd web && bun run dev`, que recompila a cada mudança, e o `go run` serve o resultado. O painel antigo, com os laboratórios, fica em `/lab.html`.
 
-**O painel não tem autenticação ainda.** Use só em rede interna.
+**Login:** as contas são criadas pelo terminal (decisão 010). Sem `--password-stdin`, uma senha é gerada e impressa uma única vez:
+
+```sh
+runner user add ana@empresa.com "Ana Souza"     # no Docker: docker compose exec runner runner user add ...
+runner user password ana@empresa.com            # nova senha; encerra as sessões abertas
+runner user list
+runner user remove ana@empresa.com
+```
 
 ## Integrando num app
 

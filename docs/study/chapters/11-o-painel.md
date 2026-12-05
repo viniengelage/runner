@@ -39,7 +39,7 @@ O painel não usa a API pública (`/v1`). Ele usa uma API separada, `/api`, pens
 
 São públicos diferentes: a `/v1` é usada por **apps**, enxerga um projeto e se autentica por API key. A `/api` é usada por **pessoas**, enxerga tudo e vai se autenticar por login na fase 11.
 
-> Hoje a `/api` **não tem autenticação**. Qualquer um que alcance a porta consegue criar projetos e enfileirar jobs. Use só em rede local.
+> Quando este capítulo foi escrito, a `/api` não tinha autenticação. A fase 11 trouxe login e sessão por cookie: veja a decisão 010.
 
 ## As consultas por trás
 
