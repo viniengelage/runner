@@ -147,7 +147,7 @@ export function JobRow({ job: j }: { job: Job }) {
       </div>
       <StatePill job={j} />
       <span class="t-cap" style={{ width: '48px' }}>
-        {j.attempts} de {j.max_attempts}
+        {j.attempts - j.step_base} de {j.max_attempts}
       </span>
       <span class="t-cap" style={{ width: '56px' }}>{took}</span>
       <span class="t-cap" style={{ width: '84px' }}>{at}</span>

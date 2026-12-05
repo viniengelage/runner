@@ -28,10 +28,15 @@ export const Pill = ({ tone, children }: { tone: Tone; children: ComponentChildr
 );
 
 /** Job state as the design names it; a pending job that already ran is waiting for a retry. */
-export function jobState(j: Pick<Job, 'state' | 'attempts'>): [string, Tone] {
+type StateOf = Pick<Job, 'state'> & Partial<Pick<Job, 'last_error' | 'run_at'>>;
+
+export function jobState(j: StateOf): [string, Tone] {
   switch (j.state) {
     case 'pending':
-      return j.attempts > 0 ? ['Aguardando retry', 'warning'] : ['Na fila', 'neutral'];
+      if (j.last_error) return ['Aguardando retry', 'warning'];
+      // Delayed, or a workflow sleeping between steps.
+      if (j.run_at && new Date(j.run_at).getTime() > Date.now() + 1000) return ['Agendado', 'neutral'];
+      return ['Na fila', 'neutral'];
     case 'running':
       return ['Rodando', 'info'];
     case 'completed':
@@ -43,7 +48,7 @@ export function jobState(j: Pick<Job, 'state' | 'attempts'>): [string, Tone] {
   }
 }
 
-export function StatePill({ job }: { job: Pick<Job, 'state' | 'attempts'> }) {
+export function StatePill({ job }: { job: StateOf }) {
   const [label, tone] = jobState(job);
   return <Pill tone={tone}>{label}</Pill>;
 }

@@ -1,5 +1,5 @@
 import { useSignal } from '@preact/signals';
-import { api, canChange, usePoll, type Attempt, type Job, type Overview } from '../api.ts';
+import { api, canChange, usePoll, type Attempt, type Job, type Step, type Overview } from '../api.ts';
 import { ago, duration, n, stamp } from '../format.ts';
 import { param, setParams } from '../router.ts';
 import { byProject } from '../state.ts';
@@ -96,7 +96,7 @@ export function JobsPage() {
                   </span>
                 )}
                 <span class="t-cap" style={{ width: '72px' }}>
-                  {j.attempts} de {j.max_attempts}
+                  {j.attempts - j.step_base} de {j.max_attempts}
                 </span>
                 <span class="t-cap ellipsis" style={{ width: '320px', color: 'var(--fg-body)' }} title={j.last_error ?? ''}>
                   {j.last_error ?? '—'}
@@ -114,7 +114,7 @@ export function JobsPage() {
   );
 }
 
-type Detail = Job & { history: Attempt[] };
+type Detail = Job & { history: Attempt[]; steps: Step[] };
 
 /** The job named by ?job=, on any page. */
 export function JobSheet() {
@@ -130,7 +130,7 @@ export function JobSheet() {
     busy.value = true;
     error.value = '';
     try {
-      d.value = { ...(await api<Job>(`/api/jobs/${id}/${op}`, { method: 'POST' })), history: j?.history ?? [] };
+      d.value = { ...(await api<Job>(`/api/jobs/${id}/${op}`, { method: 'POST' })), history: j?.history ?? [], steps: j?.steps ?? [] };
     } catch (e) {
       error.value = (e as Error).message;
     } finally {
@@ -178,7 +178,7 @@ export function JobSheet() {
               {j.idempotency_key && <KV k="Chave de idempotência" v={j.idempotency_key} />}
               {j.dedup_key && <KV k="Chave de deduplicação" v={j.dedup_key} />}
               {j.concurrency_key && <KV k="Chave de concorrência" v={j.concurrency_key} />}
-              <KV k="Tentativas" v={`${j.attempts} de ${j.max_attempts} · backoff a partir de ${duration(j.retry_delay_ms)}`} />
+              <KV k={j.step_base ? 'Tentativas do passo atual' : 'Tentativas'} v={`${j.attempts - j.step_base} de ${j.max_attempts} · backoff a partir de ${duration(j.retry_delay_ms)}`} />
               <KV k="Timeout por tentativa" v={j.timeout_ms ? duration(j.timeout_ms) : 'padrão do runner'} />
               {j.worker && <KV k="Instância" v={j.worker} />}
             </div>
@@ -187,18 +187,35 @@ export function JobSheet() {
               <span class="t-cap-s">Payload</span>
               <pre class="code">{JSON.stringify(j.payload, null, 2)}</pre>
             </div>
+            {j.steps.length > 0 && (
+              <>
+                <hr />
+                <div class="list">
+                  <span class="t-cap-s">Passos</span>
+                  {j.steps.map((s, i) => (
+                    <div class="list-row">
+                      <span class={`badge tone-${new Date(s.completed_at).getTime() > Date.now() ? 'info' : 'success'}`}>{i + 1}</span>
+                      <div style={{ flex: 1, display: 'flex', flexDirection: 'column', gap: '2px', minWidth: '0px' }}>
+                        <span class="fg ellipsis">{s.id}</span>
+                        <span class="t-cap ellipsis">{stepText(s)}</span>
+                      </div>
+                    </div>
+                  ))}
+                </div>
+              </>
+            )}
             <hr />
             <div style={{ display: 'flex', flexDirection: 'column', gap: '12px' }}>
-              <span class="t-cap-s">Tentativas</span>
+              <span class="t-cap-s">{j.steps.length > 0 ? 'Chamadas ao app' : 'Tentativas'}</span>
               {j.history.length === 0 && <span class="t-cap">Ainda não rodou.</span>}
               {j.history
                 .slice()
                 .reverse()
                 .map((a, i) => (
                   <div class="attempt">
-                    <span class={`badge tone-${a.outcome === 'completed' ? 'success' : i === 0 && j.state === 'failed' ? 'danger' : 'neutral'}`}>{a.attempt}</span>
+                    <span class={`badge tone-${a.outcome !== 'failed' ? 'success' : i === 0 && j.state === 'failed' ? 'danger' : 'neutral'}`}>{a.attempt}</span>
                     <div style={{ display: 'flex', flexDirection: 'column', gap: '2px', minWidth: '0px' }}>
-                      <span class="fg">{a.error ?? 'Concluída'}</span>
+                      <span class="fg">{a.error ?? (a.outcome === 'step' ? `Passo ${a.step_id} registrado` : 'Concluída')}</span>
                       <span class="t-cap">
                         {stamp(a.started_at)} · levou {duration(new Date(a.finished_at).getTime() - new Date(a.started_at).getTime())} · {a.worker}
                       </span>
@@ -261,4 +278,12 @@ function Explain({ j }: { j: Job }) {
       </div>
     </div>
   );
+}
+
+// A step's line under its id: the result, or the sleep.
+function stepText(s: Step): string {
+  const at = new Date(s.completed_at).getTime();
+  if (s.sleep) return at > Date.now() ? `Dormindo até ${stamp(s.completed_at)} (${ago(s.completed_at)})` : `Dormiu até ${stamp(s.completed_at)}`;
+  const json = JSON.stringify(s.result);
+  return `${stamp(s.completed_at)} · ${json.length > 80 ? json.slice(0, 79) + '…' : json}`;
 }

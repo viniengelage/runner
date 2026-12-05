@@ -7,7 +7,7 @@
 | Caminho | O que é |
 |---|---|
 | `cmd/runner` | binário: `serve`, `migrate`, `health`, `project ...` |
-| `internal/queue` | jobs no Postgres: enqueue, claim (SKIP LOCKED, limites por fila e por chave, rate limit, rodízio entre filas), finish com fencing, leases, reaper |
+| `internal/queue` | jobs no Postgres: enqueue, claim (SKIP LOCKED, limites por fila e por chave, rate limit, rodízio entre filas), finish e passos com fencing (decisão 011), leases, reaper |
 | `internal/worker` | pool: claim → execute → Complete/Retry/Fail, heartbeat, retry com backoff |
 | `internal/notify` | avisos "job pronto" e "mudou": na hora no processo, `pg_notify` agrupado entre instâncias (nunca dentro da transação do job, veja `docs/notes/fase-10.md`) |
 | `internal/metrics` | `/metrics` no formato Prometheus, sem dependência |

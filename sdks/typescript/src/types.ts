@@ -92,7 +92,7 @@ export interface Schedule {
 export interface JobContext {
   id: string;
   queue: string;
-  /** Starts at 1. */
+  /** Starts at 1. With steps, counts the attempts of the current step. */
   attempt: number;
   createdAt: Date;
   /**
@@ -100,4 +100,31 @@ export interface JobContext {
    * fetch() and check it in long loops to stop work nobody is waiting for.
    */
   signal: AbortSignal;
+  /** Durable steps: finished steps are never run again, even across retries and deploys. */
+  step: StepTools;
+}
+
+/**
+ * Durable steps. The handler is called again after every new step, with the
+ * results of the finished ones, so a long job survives crashes, deploys and
+ * retries without redoing what is done:
+ *
+ *   'report.build': async ({ officeId }, job) => {
+ *     const rows = await job.step.run('fetch', () => loadRows(officeId));
+ *     await job.step.run('email', () => sendReport(rows));
+ *     await job.step.sleep('cool-down', 24 * 3600_000);
+ *     await job.step.run('follow-up', () => remind(officeId));
+ *   }
+ *
+ * Rules: step ids are unique within the job and stable between calls; code
+ * outside steps runs on every call, so keep side effects inside steps;
+ * results go through JSON (a Date comes back as a string).
+ */
+export interface StepTools {
+  /** Run `fn` once and keep its result. A throw retries only this step. */
+  run<T>(id: string, fn: () => T | Promise<T>): Promise<Awaited<T>>;
+  /** Pause the job for `ms` without holding a worker or a connection. */
+  sleep(id: string, ms: number): Promise<void>;
+  /** Pause the job until `at`. */
+  sleepUntil(id: string, at: Date): Promise<void>;
 }

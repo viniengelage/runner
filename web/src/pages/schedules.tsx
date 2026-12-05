@@ -93,7 +93,7 @@ export function SchedulesPage() {
                         go('/jobs', { state: 'all', job: s.last_job_id });
                       }}
                     >
-                      <StatePill job={{ state: s.last_state, attempts: 1 }} />
+                      <StatePill job={{ state: s.last_state }} />
                       <span class="t-cap">{when(s.last_at)}</span>
                     </button>
                   ) : (
@@ -199,7 +199,8 @@ function ScheduleSheet() {
 }
 
 function fireDetail(j: Job): string {
-  const tries = j.attempts === 1 ? '1 tentativa' : `${j.attempts} de ${j.max_attempts} tentativas`;
+  const n = j.attempts - j.step_base;
+  const tries = n === 1 ? '1 tentativa' : `${n} de ${j.max_attempts} tentativas`;
   if (j.state === 'failed' && j.last_error) return `${tries} · ${j.last_error}`;
   if (j.started_at && j.finished_at) return `${tries} · ${duration(new Date(j.finished_at).getTime() - new Date(j.started_at).getTime())}`;
   if (j.state === 'pending' && j.attempts === 0) return 'esperando a vez';

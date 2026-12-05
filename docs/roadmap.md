@@ -16,7 +16,7 @@ Cada fase entrega algo que funciona e tem um tema de estudo. Em toda fase há um
 | 9 | Dashboard: projetos, filas, runs, payloads, retry manual | API de gestão, SPA embutida no binário | ✅ (Preact, decisão 009) |
 | 10 | Tempo real e métricas: runs ao vivo, throughput, latência, `/metrics` | LISTEN/NOTIFY → SSE, agregação | ✅ (sem percentis no painel) |
 | 11 | Auth do dashboard e times | Sessões, papéis | ✅ (login, sessão, papéis viewer/operator; sem times; decisão 010) |
-| 12 | Workflows com steps e checkpoint | Durable execution | |
+| 12 | Workflows com steps e checkpoint | Durable execution | ✅ (`step.run` e `step.sleep`, um passo por chamada; decisão 011) |
 | 13 | Site de docs e release (imagem Docker, binários) | Distribuição open source | ✅ (release por tag, CI, SDK pronto para npm; sem site de docs) |
 
 O dashboard não espera o fim: ele começa simples na fase 9, e as fases seguintes acrescentam telas ao que construírem.

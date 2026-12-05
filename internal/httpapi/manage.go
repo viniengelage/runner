@@ -131,10 +131,16 @@ func (m *manage) getJob(w http.ResponseWriter, r *http.Request) {
 		internalError(w, m.Logger, err)
 		return
 	}
+	steps, err := m.Store.Steps(r.Context(), job.ID)
+	if err != nil {
+		internalError(w, m.Logger, err)
+		return
+	}
 	writeJSON(w, http.StatusOK, struct {
 		queue.JobRow
 		History []queue.Attempt `json:"history"`
-	}{job, history})
+		Steps   []queue.Step    `json:"steps"`
+	}{job, history, steps})
 }
 
 // transition lets the dashboard cancel or retry any job: it looks up the

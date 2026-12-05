@@ -66,10 +66,11 @@ func (s *Store) Overview(ctx context.Context, window time.Duration) (Overview, e
 		return o, err
 	}
 
-	// A pending job that already ran is waiting for a retry: counted apart, so
-	// "na fila" means jobs that never ran.
+	// A pending job whose last call failed is waiting for a retry: counted
+	// apart. A job between two steps also ran before, but did not fail, so it
+	// is plain pending (recording a step clears last_error).
 	rows, err := s.pool.Query(ctx, `
-		SELECT CASE WHEN state = 'pending' AND attempts > 0 THEN 'retrying' ELSE state END, count(*)
+		SELECT CASE WHEN state = 'pending' AND last_error IS NOT NULL THEN 'retrying' ELSE state END, count(*)
 		FROM jobs GROUP BY 1`)
 	if err != nil {
 		return o, err
@@ -120,7 +121,7 @@ func (s *Store) Overview(ctx context.Context, window time.Duration) (Overview, e
 	err = s.pool.QueryRow(ctx, `
 		SELECT count(*) FILTER (WHERE state = 'completed'),
 		       count(*) FILTER (WHERE state = 'failed'),
-		       count(*) FILTER (WHERE state = 'completed' AND attempts = 1)
+		       count(*) FILTER (WHERE state = 'completed' AND attempts - step_base = 1)
 		FROM jobs
 		WHERE finished_at > now() - make_interval(secs => $1)`, window.Seconds(),
 	).Scan(&o.Window.Completed, &o.Window.Failed, &o.Window.FirstTry)
@@ -227,8 +228,8 @@ func (s *Store) QueueStats(ctx context.Context) ([]QueueStat, error) {
 		WITH live AS (
 			SELECT project_id, queue AS name,
 			       count(*) FILTER (WHERE state = 'running') AS running,
-			       count(*) FILTER (WHERE state = 'pending' AND attempts = 0) AS pending,
-			       count(*) FILTER (WHERE state = 'pending' AND attempts > 0) AS retrying,
+			       count(*) FILTER (WHERE state = 'pending' AND last_error IS NULL) AS pending,
+			       count(*) FILTER (WHERE state = 'pending' AND last_error IS NOT NULL) AS retrying,
 			       count(*) FILTER (WHERE state = 'failed' AND finished_at > now() - interval '1 hour') AS failed_hour
 			FROM jobs
 			WHERE state IN ('pending', 'running') OR finished_at > now() - interval '1 hour'

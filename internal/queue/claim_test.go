@@ -37,7 +37,7 @@ func naiveClaim(ctx context.Context, pool *pgxpool.Pool, worker string, limit in
 		                  started_at = now(), lease_until = now() + interval '1 minute'
 		FROM next WHERE j.id = next.id
 		RETURNING j.id, j.project_id, j.queue, j.payload, j.state, j.attempts, j.last_error, j.worker,
-		          j.max_attempts, j.retry_delay_ms, j.timeout_ms, j.idempotency_key, j.schedule_id, j.concurrency_key, j.dedup_key,
+		          j.max_attempts, j.retry_delay_ms, j.timeout_ms, j.idempotency_key, j.schedule_id, j.concurrency_key, j.dedup_key, j.step_base,
 		          j.lease_until, j.run_at, j.created_at, j.started_at, j.finished_at`, limit, worker)
 	if err != nil {
 		return nil, err

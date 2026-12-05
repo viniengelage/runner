@@ -65,6 +65,25 @@ Bun.serve({
 
 **O mesmo job pode chegar mais de uma vez, até ao mesmo tempo** (timeout, retry, uma instância do runner que morre). Use `job.id` como chave de idempotência, com uma garantia do seu banco (`UNIQUE`), antes de efeitos que não podem repetir.
 
+### Passos duráveis
+
+Um job longo vira uma sequência de passos. Cada passo roda uma vez e tem o resultado guardado no runner; se algo falhar, ou o app reiniciar, só o passo que falhou roda de novo:
+
+```ts
+'report.build': async ({ officeId }, job) => {
+  const rows = await job.step.run('fetch', () => loadRows(officeId));
+  await job.step.run('charge', () => billing.charge(officeId, rows.length));
+  await job.step.sleep('cool-down', 24 * 3600_000);   // não segura worker
+  await job.step.run('follow-up', () => remind(officeId));
+},
+```
+
+- Ids únicos no job e estáveis entre deploys. Renomear um passo de um fluxo em andamento faz ele rodar de novo.
+- O código fora de `step.run` roda em toda chamada: efeitos só dentro dos passos.
+- Resultados passam por JSON (uma `Date` volta como string); até 1 MiB cada.
+- `job.attempt` conta as tentativas do passo atual; `maxAttempts` vale por passo.
+- `Promise.all` com vários passos funciona, mas roda um passo por chamada, em sequência.
+
 ### Cron e filas
 
 ```ts

@@ -3,6 +3,7 @@ package worker
 import (
 	"context"
 	"crypto/rand"
+	"errors"
 	"fmt"
 	"log/slog"
 	"os"
@@ -204,14 +205,20 @@ func (p *Pool) execute(ctx context.Context, job queue.Job) {
 	var report func()
 	var outcome string
 	took := time.Since(start)
+	var step *queue.StepDone
 	switch {
+	case errors.As(err, &step):
+		applied, writeErr = p.store.RecordStep(writeCtx, job, p.id, *step)
+		outcome = metrics.Step
+		report = func() { log.Info("job step recorded", "step", step.ID, "sleep_until", step.SleepUntil, "took", took) }
+
 	case err == nil:
 		applied, writeErr = p.store.Complete(writeCtx, job, p.id)
 		outcome = metrics.Completed
 		report = func() { log.Info("job completed", "took", took) }
 
-	case job.Attempts < job.MaxAttempts && retryable(err):
-		delay := retryDelay(err, time.Duration(job.RetryDelayMS)*time.Millisecond, job.Attempts)
+	case job.Attempt() < job.MaxAttempts && retryable(err):
+		delay := retryDelay(err, time.Duration(job.RetryDelayMS)*time.Millisecond, job.Attempt())
 		applied, writeErr = p.store.Retry(writeCtx, job, p.id, err.Error(), delay)
 		outcome = metrics.Retried
 		report = func() {

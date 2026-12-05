@@ -40,15 +40,17 @@ Runner-Signature: t=1733300000,v1=9b35f372...
 |---|---|
 | `id` | ID do job. **É a chave de idempotência do app**: o mesmo job pode chegar mais de uma vez (veja abaixo). |
 | `queue` | Nome da fila, como foi enfileirado. |
-| `attempt` | Começa em 1 e sobe a cada retry. |
+| `attempt` | Começa em 1 e sobe a cada retry. Com passos, conta as tentativas do passo atual. |
 | `payload` | O JSON enviado em `POST /v1/jobs`, sem alteração de conteúdo. |
 | `created_at` | Quando o job foi enfileirado. |
+| `steps` | Só em jobs com [passos](#passos-duráveis): os concluídos, `{"<id>": {"result": ...}}`. |
 
 ## A resposta
 
 | O app responde | O runner faz |
 |---|---|
 | `2xx` | `completed`. O corpo é ignorado. |
+| `2xx` com `Runner-Step` | Um passo novo terminou: grava e chama de novo (veja abaixo). |
 | `5xx`, `408`, `429` | Falha **retentável**: tenta de novo com backoff, até `max_attempts`. |
 | Outro `4xx` | Falha **final**, sem retry. É assim que o app diz "este pedido nunca vai dar certo" (payload inválido, registro apagado). |
 | `3xx` | Falha final. **Redirects não são seguidos.** |
@@ -64,6 +66,36 @@ Se o app responder com `Retry-After` (em segundos, `120`, ou data HTTP), o runne
 ### Backoff
 
 Sem `Retry-After`, a espera depois da tentativa *n* é sorteada entre `retry_delay_ms × 2^(n-1) / 2` e `retry_delay_ms × 2^(n-1)`, com teto de 1 hora. Com o padrão de 1 s: 0,5–1 s, 1–2 s, 2–4 s...
+
+## Passos duráveis
+
+Um job pode ser um fluxo de vários passos que sobrevive a falhas, deploys e esperas longas sem refazer o que já terminou (decisão 011). O app que não usa passos não muda nada.
+
+A cada chamada, o envelope traz em `steps` os passos já concluídos. O app pula esses (usa o resultado guardado), executa **o primeiro passo novo** e responde:
+
+```http
+HTTP/1.1 200 OK
+Runner-Step: 1
+Content-Type: application/json
+
+{"id": "charge", "result": {"charged": 3}}
+```
+
+O runner grava o passo e chama de novo na hora, agora com `charge` em `steps`. Para dormir, `{"id": "cool-down", "sleep_until": "2026-12-06T08:00:00Z"}`: o job volta à fila nesse horário, sem segurar worker, e o passo aparece em `steps` com `"result": null` só depois que o horário passar. Quando todos os passos estiverem feitos, o app responde `2xx` **sem** o header, e o job fica `completed`.
+
+| Regra | |
+|---|---|
+| `id` | 1 a 255 caracteres, único no job e estável entre deploys. |
+| `result` | Qualquer JSON, até 1 MiB. Sem `result`, vale `null`. |
+| `result` e `sleep_until` | Um ou outro, nunca os dois. |
+| Passos por job | Até 1000. |
+| Relato inválido | Falha final: a mesma chamada traria o mesmo relato. |
+| O mesmo `id` duas vezes | Vale o primeiro resultado. |
+| Falha num passo | Retry normal, mas `attempt` e `max_attempts` contam **por passo**: cada passo tem suas tentativas. |
+
+O código fora dos passos roda em toda chamada; efeitos que não podem repetir ficam dentro de um passo. Um passo ainda pode rodar duas vezes se o app morrer depois do efeito e antes de responder (pelo menos uma vez, veja abaixo).
+
+O vetor de teste compartilhado está em `internal/protocol/testdata/steps.json`.
 
 ## Opções por job
 

@@ -1,0 +1,22 @@
+{
+  "about": "Shared by internal/protocol (Go) and sdks/typescript. The workflow both sides assume: step 'fetch' returns {rows: 3}, step 'save' returns {saved: <rows>}, then sleep 'cool-down' for 60 s, then finish. The envelope already has 'fetch'; the expected response records 'save'.",
+  "envelope": {
+    "id": "01a242d7-a080-7c40-8815-32bb05628aa8",
+    "queue": "report.build",
+    "attempt": 1,
+    "payload": { "office": 42 },
+    "created_at": "2026-12-05T08:00:00Z",
+    "steps": { "fetch": { "result": { "rows": 3 } } }
+  },
+  "response": {
+    "status": 200,
+    "headers": { "runner-step": "1" },
+    "body": { "id": "save", "result": { "saved": 3 } }
+  },
+  "sleep_response": {
+    "status": 200,
+    "headers": { "runner-step": "1" },
+    "body_without_time": { "id": "cool-down" },
+    "sleep_ms": 60000
+  }
+}

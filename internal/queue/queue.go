@@ -30,12 +30,19 @@ type Job struct {
 	ScheduleID     *string         `db:"schedule_id" json:"schedule_id"`
 	ConcurrencyKey *string         `db:"concurrency_key" json:"concurrency_key"`
 	DedupKey       *string         `db:"dedup_key" json:"dedup_key"`
-	LeaseUntil     *time.Time      `db:"lease_until" json:"lease_until"`
-	RunAt          time.Time       `db:"run_at" json:"run_at"`
-	CreatedAt      time.Time       `db:"created_at" json:"created_at"`
-	StartedAt      *time.Time      `db:"started_at" json:"started_at"`
-	FinishedAt     *time.Time      `db:"finished_at" json:"finished_at"`
+	// StepBase is Attempts when the job last recorded a step (Attempt).
+	StepBase   int        `db:"step_base" json:"step_base"`
+	LeaseUntil *time.Time `db:"lease_until" json:"lease_until"`
+	RunAt      time.Time  `db:"run_at" json:"run_at"`
+	CreatedAt  time.Time  `db:"created_at" json:"created_at"`
+	StartedAt  *time.Time `db:"started_at" json:"started_at"`
+	FinishedAt *time.Time `db:"finished_at" json:"finished_at"`
 }
+
+// Attempt is the attempt of the current step: attempts are counted per step,
+// so a step that fails does not spend the attempts of the steps before it.
+// Without steps it equals Attempts.
+func (j Job) Attempt() int { return j.Attempts - j.StepBase }
 
 const (
 	StatePending   = "pending"
@@ -93,10 +100,10 @@ type Querier interface {
 	Query(ctx context.Context, sql string, args ...any) (pgx.Rows, error)
 }
 
-const columns = `id, project_id, queue, payload, state, attempts, last_error, worker, max_attempts, retry_delay_ms, timeout_ms, idempotency_key, schedule_id, concurrency_key, dedup_key, lease_until, run_at, created_at, started_at, finished_at`
+const columns = `id, project_id, queue, payload, state, attempts, last_error, worker, max_attempts, retry_delay_ms, timeout_ms, idempotency_key, schedule_id, concurrency_key, dedup_key, step_base, lease_until, run_at, created_at, started_at, finished_at`
 
 // columns qualified with j., for queries that alias jobs as j.
-const qualifiedColumns = `j.id, j.project_id, j.queue, j.payload, j.state, j.attempts, j.last_error, j.worker, j.max_attempts, j.retry_delay_ms, j.timeout_ms, j.idempotency_key, j.schedule_id, j.concurrency_key, j.dedup_key, j.lease_until, j.run_at, j.created_at, j.started_at, j.finished_at`
+const qualifiedColumns = `j.id, j.project_id, j.queue, j.payload, j.state, j.attempts, j.last_error, j.worker, j.max_attempts, j.retry_delay_ms, j.timeout_ms, j.idempotency_key, j.schedule_id, j.concurrency_key, j.dedup_key, j.step_base, j.lease_until, j.run_at, j.created_at, j.started_at, j.finished_at`
 
 type Store struct {
 	pool *pgxpool.Pool
@@ -344,6 +351,102 @@ func (s *Store) finish(ctx context.Context, job Job, workerID, state string, rea
 	return tag.RowsAffected() == 1, err
 }
 
+// StepDone is what a handler returns when the job made progress without
+// finishing: it recorded a step, or asked to sleep. It is not a failure; it
+// travels as an error only so worker.Handler keeps one return value.
+type StepDone struct {
+	ID         string
+	Result     json.RawMessage // nil for a sleep
+	SleepUntil *time.Time
+}
+
+func (s *StepDone) Error() string {
+	if s.SleepUntil != nil {
+		return fmt.Sprintf("step %q: sleep until %s", s.ID, s.SleepUntil.Format(time.RFC3339))
+	}
+	return fmt.Sprintf("step %q done", s.ID)
+}
+
+// RecordStep ends an invocation that finished a step: the step is stored and
+// the job goes back to the queue, due now or when the sleep ends. Fenced like
+// finish, in one statement: a stale invocation records nothing
+// (TestStaleInvocationRecordsNoStep). step_base moves to attempts, so the
+// next step starts at attempt 1.
+func (s *Store) RecordStep(ctx context.Context, job Job, workerID string, step StepDone) (bool, error) {
+	var result any
+	if step.SleepUntil == nil {
+		result = string(step.Result)
+	}
+	tag, err := s.pool.Exec(ctx, `
+		WITH j AS (
+			UPDATE jobs SET
+				state       = 'pending',
+				last_error  = NULL,
+				lease_until = NULL,
+				run_at      = coalesce($5, now()),
+				step_base   = attempts
+			WHERE id = $1 AND worker = $2 AND attempts = $3 AND state = 'running'
+			RETURNING id, attempts, worker, started_at
+		), s AS (
+			-- A step id already stored means the app reported it twice; the
+			-- first result stands.
+			INSERT INTO job_steps (job_id, step_id, result, completed_at)
+			SELECT id, $4, $6::jsonb, coalesce($5, now()) FROM j
+			ON CONFLICT (job_id, step_id) DO NOTHING
+		)
+		INSERT INTO job_attempts (job_id, attempt, worker, started_at, finished_at, outcome, step_id)
+		SELECT id, attempts, worker, started_at, now(), 'step', $4 FROM j`,
+		job.ID, workerID, job.Attempts, step.ID, step.SleepUntil, result,
+	)
+	if err == nil {
+		s.published(step.SleepUntil == nil)
+		if step.SleepUntil != nil {
+			s.hub.PublishAt(notify.Ready, *step.SleepUntil)
+		}
+	}
+	return tag.RowsAffected() == 1, err
+}
+
+// Step is a recorded step, as the dashboard shows it.
+type Step struct {
+	ID          string          `db:"step_id" json:"id"`
+	Result      json.RawMessage `db:"result" json:"result"`
+	CompletedAt time.Time       `db:"completed_at" json:"completed_at"`
+	Sleep       bool            `db:"sleep" json:"sleep"`
+}
+
+// Steps lists a job's steps in the order they were recorded, sleeps that
+// have not ended included.
+func (s *Store) Steps(ctx context.Context, jobID string) ([]Step, error) {
+	rows, err := s.pool.Query(ctx,
+		`SELECT step_id, result, completed_at, result IS NULL AS sleep FROM job_steps WHERE job_id::text = $1 ORDER BY created_at, step_id`, jobID)
+	if err != nil {
+		return nil, err
+	}
+	return pgx.CollectRows(rows, pgx.RowToStructByName[Step])
+}
+
+// DoneSteps returns the results of the steps that count as done now, by id:
+// what the next request to the app carries.
+func DoneSteps(ctx context.Context, db Querier, jobID string) (map[string]json.RawMessage, error) {
+	rows, err := db.Query(ctx,
+		`SELECT step_id, coalesce(result, 'null'::jsonb) FROM job_steps WHERE job_id::text = $1 AND completed_at <= now()`, jobID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	out := map[string]json.RawMessage{}
+	for rows.Next() {
+		var id string
+		var result []byte
+		if err := rows.Scan(&id, &result); err != nil {
+			return nil, err
+		}
+		out[id] = result
+	}
+	return out, rows.Err()
+}
+
 // Heartbeat renews the lease of jobs this worker is running and returns the
 // ids it still holds. An id missing from the answer was lost: reaped after the
 // lease ran out, or cancelled. The worker should stop working on it.
@@ -380,11 +483,11 @@ func (s *Store) ReapExpired(ctx context.Context, limit int) ([]string, error) {
 			FOR UPDATE SKIP LOCKED
 		), j AS (
 			UPDATE jobs SET
-				state       = CASE WHEN jobs.attempts < jobs.max_attempts THEN 'pending' ELSE 'failed' END,
+				state       = CASE WHEN jobs.attempts - jobs.step_base < jobs.max_attempts THEN 'pending' ELSE 'failed' END,
 				last_error  = $2,
 				lease_until = NULL,
 				run_at      = now(),
-				finished_at = CASE WHEN jobs.attempts < jobs.max_attempts THEN NULL ELSE now() END
+				finished_at = CASE WHEN jobs.attempts - jobs.step_base < jobs.max_attempts THEN NULL ELSE now() END
 			FROM expired
 			WHERE jobs.id = expired.id
 			RETURNING jobs.id, jobs.attempts, jobs.worker, jobs.started_at
@@ -419,7 +522,7 @@ func (s *Store) Cancel(ctx context.Context, projectID, id string) (Job, error) {
 func (s *Store) Requeue(ctx context.Context, projectID, id string) (Job, error) {
 	return s.transition(ctx, projectID, id, `
 		UPDATE jobs SET state = 'pending', run_at = now(), finished_at = NULL,
-		                max_attempts = greatest(max_attempts, attempts + 1)
+		                max_attempts = greatest(max_attempts, attempts - step_base + 1)
 		WHERE id = $1 AND project_id = $2 AND state IN ('failed', 'cancelled')`)
 }
 
@@ -454,11 +557,12 @@ type Attempt struct {
 	FinishedAt time.Time `db:"finished_at" json:"finished_at"`
 	Outcome    string    `db:"outcome" json:"outcome"`
 	Error      *string   `db:"error" json:"error"`
+	StepID     *string   `db:"step_id" json:"step_id"`
 }
 
 func (s *Store) Attempts(ctx context.Context, jobID string) ([]Attempt, error) {
 	rows, err := s.pool.Query(ctx, `
-		SELECT attempt, worker, started_at, finished_at, outcome, error
+		SELECT attempt, worker, started_at, finished_at, outcome, error, step_id
 		FROM job_attempts WHERE job_id = $1 ORDER BY attempt`, jobID)
 	if err != nil {
 		return nil, err

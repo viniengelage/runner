@@ -97,13 +97,24 @@ func (d *Dispatcher) Handle(ctx context.Context, job queue.Job) error {
 		return d.simulate.Handle(ctx, job)
 	}
 
-	body, err := json.Marshal(protocol.Envelope{
+	done, err := queue.DoneSteps(ctx, d.pool, job.ID)
+	if err != nil {
+		return fmt.Errorf("load steps: %w", err)
+	}
+	env := protocol.Envelope{
 		ID:        job.ID,
 		Queue:     job.Queue,
-		Attempt:   job.Attempts,
+		Attempt:   job.Attempt(),
 		Payload:   job.Payload,
 		CreatedAt: job.CreatedAt,
-	})
+	}
+	if len(done) > 0 {
+		env.Steps = make(map[string]protocol.StepResult, len(done))
+		for id, r := range done {
+			env.Steps[id] = protocol.StepResult{Result: r}
+		}
+	}
+	body, err := json.Marshal(env)
 	if err != nil {
 		return fmt.Errorf("encode envelope: %w", err)
 	}
@@ -122,7 +133,7 @@ func (d *Dispatcher) Handle(ctx context.Context, job queue.Job) error {
 	req.Header.Set("Content-Type", "application/json")
 	req.Header.Set("User-Agent", "runner")
 	req.Header.Set(protocol.JobIDHeader, job.ID)
-	req.Header.Set(protocol.AttemptHeader, strconv.Itoa(job.Attempts))
+	req.Header.Set(protocol.AttemptHeader, strconv.Itoa(job.Attempt()))
 	// Signed right before sending, so the timestamp is as fresh as possible.
 	req.Header.Set(protocol.SignatureHeader, protocol.Sign(target.Secret, d.now(), body))
 
@@ -135,6 +146,10 @@ func (d *Dispatcher) Handle(ctx context.Context, job queue.Job) error {
 	}
 	defer resp.Body.Close()
 
+	if resp.StatusCode >= 200 && resp.StatusCode < 300 && resp.Header.Get(protocol.StepHeader) != "" {
+		return readStep(resp.Body, len(done))
+	}
+
 	snippet, _ := io.ReadAll(io.LimitReader(resp.Body, maxErrorBody))
 	io.Copy(io.Discard, io.LimitReader(resp.Body, maxDrain))
 
@@ -146,6 +161,24 @@ func (d *Dispatcher) Handle(ctx context.Context, job queue.Job) error {
 		Body:       string(bytes.TrimSpace(snippet)),
 		retryAfter: parseRetryAfter(resp.Header.Get("Retry-After"), d.now()),
 	}
+}
+
+// readStep turns a step response into queue.StepDone. A report the runner
+// cannot use fails the job for good: sending the same request again would get
+// the same report back.
+func readStep(body io.Reader, steps int) error {
+	raw, err := io.ReadAll(io.LimitReader(body, protocol.MaxStepResult+4096))
+	if err != nil {
+		return fmt.Errorf("read step report: %w", err)
+	}
+	r, err := protocol.ParseStepReport(raw)
+	if err != nil {
+		return worker.Permanent(err)
+	}
+	if steps >= protocol.MaxSteps {
+		return worker.Permanent(fmt.Errorf("job has %d steps, the most a job may keep", protocol.MaxSteps))
+	}
+	return &queue.StepDone{ID: r.ID, Result: r.Result, SleepUntil: r.SleepUntil}
 }
 
 // parseRetryAfter reads both forms of the header: seconds ("120") or an HTTP

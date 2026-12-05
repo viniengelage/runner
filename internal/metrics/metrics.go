@@ -25,6 +25,7 @@ const (
 	Retried   = "retried"
 	Failed    = "failed"
 	Discarded = "discarded" // lease lost or cancelled meanwhile
+	Step      = "step"      // recorded a step; the job continues
 )
 
 var buckets = []float64{0.01, 0.05, 0.1, 0.25, 0.5, 1, 2.5, 5, 10, 30, 60, 300}

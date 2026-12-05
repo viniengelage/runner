@@ -13,6 +13,8 @@ export interface Job {
   state: State;
   attempts: number;
   max_attempts: number;
+  /** attempts when the last step was recorded: attempts - step_base is the current step's attempt. */
+  step_base: number;
   retry_delay_ms: number;
   timeout_ms: number | null;
   last_error: string | null;
@@ -32,8 +34,16 @@ export interface Attempt {
   worker: string;
   started_at: string;
   finished_at: string;
-  outcome: 'completed' | 'failed';
+  outcome: 'completed' | 'failed' | 'step';
   error: string | null;
+  step_id: string | null;
+}
+
+export interface Step {
+  id: string;
+  result: unknown;
+  completed_at: string;
+  sleep: boolean;
 }
 
 export interface Overview {
