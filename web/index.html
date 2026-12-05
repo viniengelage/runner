@@ -11,7 +11,7 @@
       document.documentElement.dataset.theme =
         localStorage.getItem('runner.theme') || (matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light');
       document.documentElement.lang =
-        (localStorage.getItem('runner.lang') || (navigator.language.toLowerCase().startsWith('pt') ? 'pt' : 'en')) === 'pt' ? 'pt-BR' : 'en';
+        localStorage.getItem('runner.lang') === 'pt' ? 'pt-BR' : 'en';
     </script>
   </head>
   <body>

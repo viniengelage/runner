@@ -1,15 +1,17 @@
-# 003: Postgres 18 como versão mínima
+*[Leia em português](003-postgres-18.pt-BR.md)*
 
-**Data:** 2026-12-02
+# 003: Postgres 18 as the minimum version
 
-## Decisão
+**Date:** 2026-12-02
 
-Exigir Postgres 18 ou mais novo, para usar `uuidv7()` nativo como chave primária.
+## Decision
 
-## Por quê
+Require Postgres 18 or newer, to use native `uuidv7()` as the primary key.
 
-UUID v7 começa com um timestamp, então IDs novos são sempre "maiores" que os antigos. Num índice B-tree isso significa inserir sempre no fim, em vez de espalhar escritas pelo índice inteiro como acontece com UUID v4 aleatório. Numa tabela de jobs, que recebe muitos inserts, isso reduz I/O e fragmentação. De brinde, o ID já ordena por criação.
+## Why
 
-## Alternativa descartada
+UUID v7 starts with a timestamp, so new IDs are always "greater" than old ones. In a B-tree index this means always inserting at the end, instead of spreading writes over the whole index as happens with random UUID v4. In a jobs table, which gets many inserts, this reduces I/O and fragmentation. As a bonus, the ID already sorts by creation.
 
-Gerar o UUID v7 no Go e aceitar Postgres mais antigo. Fica para reconsiderar se alguém pedir suporte a versões anteriores.
+## Discarded alternative
+
+Generate the UUID v7 in Go and accept older Postgres. To be reconsidered if someone asks for support for earlier versions.

@@ -16,7 +16,7 @@ import (
 // FOR UPDATE locks the selected rows until the transaction commits; SKIP
 // LOCKED makes concurrent claimers pass over rows another claimer already
 // holds instead of waiting. Every job goes to exactly one worker, and workers
-// never block each other (docs/notes/fase-1.md).
+// never block each other (docs/notes/phase-1.md).
 //
 // Queues with any limit (queues.managed: concurrency, key_concurrency or
 // rate_limit) go through a semaphore first:
@@ -196,7 +196,7 @@ func claimFromQueue(ctx context.Context, tx pgx.Tx, q managedQueue, n int, worke
 // a time in turns: the oldest job of each queue, then the second oldest of
 // each, and so on. In plain "oldest first" order, a queue that received
 // 100 000 jobs makes a queue that received 5 wait for all of them; in turns,
-// those 5 go out in the first round (TestQueuesTakeTurns, docs/notes/fase-7.md).
+// those 5 go out in the first round (TestQueuesTakeTurns, docs/notes/phase-7.md).
 //
 //   - pairs lists the (project, queue) pairs with pending jobs by skipping
 //     through jobs_pending_queue_idx, one index descent per pair, instead of

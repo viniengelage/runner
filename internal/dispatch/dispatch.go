@@ -48,7 +48,7 @@ func (e *HTTPError) Error() string {
 }
 
 // TimeoutError means the app did not answer in time. The important part: the
-// app may have done the work anyway. The runner cannot tell (docs/notes/fase-2.md).
+// app may have done the work anyway. The runner cannot tell (docs/notes/phase-2.md).
 type TimeoutError struct{ After time.Duration }
 
 func (e *TimeoutError) Error() string {

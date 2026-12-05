@@ -3,6 +3,7 @@ bin
 dist
 docs/*
 !docs/protocol.md
+!docs/protocol.pt-BR.md
 sdks
 **/node_modules
 .DS_Store

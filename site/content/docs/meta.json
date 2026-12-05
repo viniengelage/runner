@@ -1,4 +1,1 @@
-{
-  "title": "Runner",
-  "pages": ["index", "comecar", "como-funciona", "---Guias---", "...guias", "---Operação---", "...operacao", "---Referência---", "...referencia"]
-}
+{"title": "Runner", "pages": ["index", "getting-started", "how-it-works", "---Guides---", "...guides", "---Operations---", "...operations", "---Reference---", "...reference"]}

@@ -20,7 +20,7 @@ import (
 
 // Page is one page in one language.
 type Page struct {
-	Path        string `json:"path"` // "guias/passos", "" for the index
+	Path        string `json:"path"` // "guides/steps", "" for the index
 	Lang        string `json:"lang"`
 	Title       string `json:"title"`
 	Description string `json:"description"`
@@ -29,7 +29,7 @@ type Page struct {
 
 type Set struct {
 	pages map[string]Page // lang + "|" + path
-	order []string        // paths, in the order of the files
+	order []string        // English paths, in the order of the files
 }
 
 const root = "site/content/docs"
@@ -39,8 +39,9 @@ var (
 	includeRe = regexp.MustCompile(`<include>([^<]+)</include>`)
 )
 
-// Load reads every page of fsys (the module's embed.FS). Missing English
-// pages fall back to Portuguese, as on the site.
+// Load reads every page of fsys (the module's embed.FS). English is x.mdx,
+// Portuguese x.pt.mdx; a page missing in Portuguese falls back to English,
+// as on the site.
 func Load(fsys fs.FS) (*Set, error) {
 	s := &Set{pages: map[string]Page{}}
 	err := fs.WalkDir(fsys, root, func(p string, d fs.DirEntry, err error) error {
@@ -52,9 +53,9 @@ func Load(fsys fs.FS) (*Set, error) {
 			return err
 		}
 		rel := strings.TrimSuffix(strings.TrimPrefix(p, root+"/"), ".mdx")
-		lang := "pt"
-		if base, ok := strings.CutSuffix(rel, ".en"); ok {
-			rel, lang = base, "en"
+		lang := "en"
+		if base, ok := strings.CutSuffix(rel, ".pt"); ok {
+			rel, lang = base, "pt"
 		}
 		if rel == "index" {
 			rel = ""
@@ -78,7 +79,7 @@ func Load(fsys fs.FS) (*Set, error) {
 			return fmt.Errorf("%s: %w", p, err)
 		}
 		s.pages[lang+"|"+rel] = page
-		if lang == "pt" {
+		if lang == "en" {
 			s.order = append(s.order, rel)
 		}
 		return nil
@@ -106,13 +107,13 @@ func resolveIncludes(fsys fs.FS, dir, body string) (string, error) {
 }
 
 func normLang(lang string) string {
-	if strings.HasPrefix(strings.ToLower(lang), "en") {
-		return "en"
+	if strings.HasPrefix(strings.ToLower(lang), "pt") {
+		return "pt"
 	}
-	return "pt"
+	return "en"
 }
 
-// Get returns a page; English falls back to Portuguese when untranslated.
+// Get returns a page; Portuguese falls back to English when untranslated.
 func (s *Set) Get(p, lang string) (Page, bool) {
 	p = strings.Trim(strings.TrimSuffix(strings.TrimSuffix(p, ".mdx"), ".md"), "/")
 	p = strings.TrimPrefix(strings.TrimPrefix(strings.TrimPrefix(p, "en/"), "pt/"), "docs/")
@@ -123,7 +124,7 @@ func (s *Set) Get(p, lang string) (Page, bool) {
 	if pg, ok := s.pages[lang+"|"+p]; ok {
 		return pg, true
 	}
-	pg, ok := s.pages["pt|"+p]
+	pg, ok := s.pages["en|"+p]
 	return pg, ok
 }
 

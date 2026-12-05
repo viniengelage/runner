@@ -49,7 +49,7 @@ func mcpHandler(d Deps) http.Handler {
 
 const mcpInstructions = `runner runs background jobs for apps: queues, retries with backoff, idempotency, delayed jobs, cron schedules, per-queue limits and durable multi-step jobs. It stores jobs in Postgres and delivers each one as a signed HTTP POST to the project's endpoint.
 
-Docs tools (search_docs, read_doc, list_docs) work without a key; pages exist in Portuguese ("pt", the default) and English ("en").
+Docs tools (search_docs, read_doc, list_docs) work without a key; pages exist in English ("en", the default) and Portuguese ("pt").
 With a project's API key, the other tools see and change only that project. To investigate a problem, start with queue_stats and failure_summary, then list_jobs and get_job for the details (attempt history, errors, steps). enqueue_job, cancel_job, retry_job and configure_queue change things: confirm with the user first.`
 
 func newMCPServer(d Deps, projectID string, cache *mcp.SchemaCache) *mcp.Server {
@@ -86,7 +86,7 @@ var (
 )
 
 type langIn struct {
-	Lang string `json:"lang,omitempty" jsonschema:"page language: pt (default) or en"`
+	Lang string `json:"lang,omitempty" jsonschema:"page language: en (default) or pt"`
 }
 
 func addDocsTools(s *mcp.Server, d Deps) {
@@ -97,7 +97,7 @@ func addDocsTools(s *mcp.Server, d Deps) {
 
 	type searchIn struct {
 		Query string `json:"query" jsonschema:"words to look for; accents and case are ignored"`
-		Lang  string `json:"lang,omitempty" jsonschema:"page language: pt (default) or en"`
+		Lang  string `json:"lang,omitempty" jsonschema:"page language: en (default) or pt"`
 		Limit int    `json:"limit,omitempty" jsonschema:"most results, 1 to 20 (default 5)"`
 	}
 	mcp.AddTool(s, &mcp.Tool{Name: "search_docs", Description: "Search the runner documentation. Returns the best pages with the passage that matched; read one with read_doc.", Annotations: readOnly},
@@ -119,8 +119,8 @@ func addDocsTools(s *mcp.Server, d Deps) {
 		})
 
 	type readIn struct {
-		Path string `json:"path" jsonschema:"page path from list_docs or search_docs, e.g. guias/passos; empty for the introduction"`
-		Lang string `json:"lang,omitempty" jsonschema:"page language: pt (default) or en"`
+		Path string `json:"path" jsonschema:"page path from list_docs or search_docs, e.g. guides/steps; empty for the introduction"`
+		Lang string `json:"lang,omitempty" jsonschema:"page language: en (default) or pt"`
 	}
 	mcp.AddTool(s, &mcp.Tool{Name: "read_doc", Description: "Read a whole documentation page as Markdown.", Annotations: readOnly},
 		func(_ context.Context, _ *mcp.CallToolRequest, in readIn) (*mcp.CallToolResult, any, error) {

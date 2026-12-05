@@ -1,0 +1,62 @@
+---
+title: Agendar
+description: Jobs para uma data, com atraso, e cron.
+---
+
+## Para uma data
+
+```ts
+await runner.enqueue('invoices.remind', { invoiceId: 42 }, {
+  runAt: new Date('2026-12-12T09:00:00-03:00'),
+});
+```
+
+O job fica `pending` com `run_at` no futuro e o claim simplesmente não o vê até a hora chegar. Ele não ocupa worker, não trava a fila e não atrasa os outros jobs. Quando vence, entra na fila respeitando os limites dela. No painel aparece como **Agendado**.
+
+- Até 1 ano à frente; uma data no passado roda na hora.
+- Se nenhuma instância estiver no ar na hora, o job roda assim que uma voltar.
+
+<Callout type="warn" title="Datas sem fuso">
+  `new Date('12/12/2026')` usa o fuso de quem roda o código e vira meia-noite. Num servidor em UTC, isso é 21h do dia 11 em Brasília. Escreva a data em ISO com o fuso.
+</Callout>
+
+## Com atraso
+
+```ts
+await runner.enqueue('trial.expire', { userId }, { delayMs: 14 * 24 * 3600_000 });
+```
+
+## Cron
+
+Para o que se repete, um schedule cria um job comum a cada disparo:
+
+```ts
+await runner.schedule('report:daily', {
+  queue: 'report.build',
+  cron: '0 8 * * 1-5',            // dias úteis às 8h
+  timezone: 'America/Sao_Paulo',  // padrão: UTC
+  payload: { kind: 'daily' },
+});
+
+await runner.unschedule('report:daily');
+```
+
+- `schedule` é declarativo: cria ou substitui pela chave. Repetir a mesma definição não muda nada nem adia o próximo disparo, então dá para chamar em todo deploy.
+- Cinco campos (minuto, hora, dia, mês, dia da semana) ou `@hourly`, `@daily`.
+- Com várias instâncias, cada horário vira **um** job (trava por linha e idempotency key por disparo).
+- Disparos perdidos com o runner fora do ar viram **um** job, não uma rajada.
+
+### Sincronizar uma lista
+
+Quando os schedules vêm do seu banco (uma rotina por cliente, por exemplo), `syncSchedules` deixa os que têm o prefixo exatamente iguais à lista: cria, atualiza e apaga o resto.
+
+```ts
+await runner.syncSchedules('routine:', routines.map((r) => [
+  `routine:${r.id}`,
+  { queue: 'routine.run', cron: r.cron, timezone: r.tz, payload: { routineId: r.id } },
+]));
+```
+
+## Esperar no meio de um fluxo
+
+Para "fazer A agora e B daqui a 3 dias" dentro do mesmo job, use `job.step.sleep`. Veja [Passos duráveis](/pt/docs/guides/steps).

@@ -3,8 +3,8 @@ import { effect, signal } from '@preact/signals';
 export type Lang = 'pt' | 'en';
 
 const saved = localStorage.getItem('runner.lang');
-/** The dashboard's language: saved choice, else the browser's (Portuguese for pt-*, English otherwise). */
-export const lang = signal<Lang>(saved === 'pt' || saved === 'en' ? saved : navigator.language.toLowerCase().startsWith('pt') ? 'pt' : 'en');
+/** The dashboard's language: English unless Portuguese was chosen in the toggle. */
+export const lang = signal<Lang>(saved === 'pt' ? 'pt' : 'en');
 effect(() => {
   localStorage.setItem('runner.lang', lang.value);
   document.documentElement.lang = lang.value === 'pt' ? 'pt-BR' : 'en';

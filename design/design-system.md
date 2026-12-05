@@ -1,82 +1,84 @@
-# Design system do painel do runner (rascunho 0.1)
+*[Leia em português](design-system.pt-BR.md)*
 
-O painel segue o sistema do Lastro (`~/Projects/pbo/design/design-system.md` e a skill `lastro-design`): mesma fonte (SN Pro), mesma régua de espaço, raios, alturas, os 8 estilos de texto e a biblioteca de ícones. O que muda está aqui.
+# runner dashboard design system (draft 0.1)
+
+The dashboard follows the Lastro system (`~/Projects/pbo/design/design-system.md` and the `lastro-design` skill): same font (SN Pro), same spacing scale, radii, heights, the 8 text styles and the icon library. What changes is here.
 
 Canvas: `design/Runner.fig`.
-- `00 · Fundamentos`: a coleção de cores `Runner · Cores` (modos Claro e Escuro) e os estilos `texto/…`.
-- `00 · Ícones`: os 45 ícones do Lastro como componentes `Ícone/<nome>`.
-- `01 · Visão geral`, `02 · Jobs`, `03 · Filas e agendamentos`, `04 · Projetos`, `05 · Entrar`.
+- `00 · Fundamentos`: the `Runner · Cores` color collection (modes `Claro` and `Escuro`, light and dark) and the `texto/…` styles.
+- `00 · Ícones`: Lastro's 45 icons as `Ícone/<nome>` components.
+- `01 · Visão geral` (overview), `02 · Jobs`, `03 · Filas e agendamentos` (queues and schedules), `04 · Projetos` (projects), `05 · Entrar` (sign in).
 
-## Cor de marca: roxo
+## Brand color: purple
 
-| Token | Claro | Escuro | Uso |
+| Token | Light | Dark | Use |
 |---|---|---|---|
-| `cor/marca/preencher` | `#6D28D9` | `#6D28D9` | Fundo do botão primário (branco por cima: 7,1:1) |
-| `cor/marca/destaque` | `#7C3AED` | `#A78BFA` | O que não é texto: símbolo, ícone do item ativo, foco |
-| `cor/marca/texto` | `#6D28D9` | `#C4B5FD` | Item ativo, link, ação de linha |
-| `cor/marca/tinta` | `#F3EEFF` | `#261B3F` | Fundo do item ativo do menu |
+| `cor/marca/preencher` | `#6D28D9` | `#6D28D9` | Primary button background (white on top: 7.1:1) |
+| `cor/marca/destaque` | `#7C3AED` | `#A78BFA` | What is not text: symbol, active item icon, focus |
+| `cor/marca/texto` | `#6D28D9` | `#C4B5FD` | Active item, link, row action |
+| `cor/marca/tinta` | `#F3EEFF` | `#261B3F` | Background of the active menu item |
 
-A reserva é a mesma do Lastro: o roxo só aparece em ação principal, item ativo, foco e link. Gráficos usam neutro, com falhas em negativo.
+The restraint is the same as Lastro's: purple only appears on the primary action, active item, focus and link. Charts use neutral, with failures in negative.
 
-## Estados de job
+## Job states
 
-O runner precisa de um tom a mais que o Lastro: "rodando" não é nem positivo nem neutro.
+The runner needs one more tone than Lastro: "running" is neither positive nor neutral.
 
-| Estado | Tom | Pílula |
+| State | Tone | Pill |
 |---|---|---|
-| Na fila | neutro | `Na fila` |
-| Rodando | **info** (`#0E7490` / tinta `#E3F5F8`; escuro `#5CC8DE` / `#0E2B31`) | `Rodando` |
-| Aguardando retry | atenção | `Aguardando retry` |
-| Concluído | positivo | `Concluído` |
-| Falhou | negativo | `Falhou` |
-| Cancelado | neutro | `Cancelado` |
+| Queued | neutral | `Queued` |
+| Running | **info** (`#0E7490` / tint `#E3F5F8`; dark `#5CC8DE` / `#0E2B31`) | `Running` |
+| Retry pending | warning | `Retry pending` |
+| Completed | positive | `Completed` |
+| Failed | negative | `Failed` |
+| Cancelled | neutral | `Cancelled` |
 
-O info é azul-petróleo para não se confundir com o roxo da marca.
+Info is teal so it is not confused with the brand purple.
 
-## Como as telas foram montadas
+## How the screens were built
 
-- Telas renderizadas em JSX pelo MCP do OpenPencil, com `defineVars("Runner · Cores", …)` para ligar as cores às variáveis.
-- Ícones entram como placeholders `Ícone/<nome>|<token>` e um script troca cada um pela instância do componente, com o traço ligado ao token. Os estilos de texto são aplicados no mesmo passo, pelo tamanho e peso.
-- O escuro é a mesma tela com o modo `Escuro` da coleção, nunca uma cópia redesenhada.
+- Screens rendered in JSX through the OpenPencil MCP, with `defineVars("Runner · Cores", …)` to bind colors to the variables.
+- Icons go in as `Ícone/<nome>|<token>` placeholders and a script swaps each one for the component instance, with the stroke bound to the token. Text styles are applied in the same pass, by size and weight.
+- Dark is the same screen with the collection's `Escuro` mode, never a redrawn copy.
 
-## Telas
+## Screens
 
-| Tela | Export |
+| Screen | Export |
 |---|---|
-| Visão geral (claro e escuro) | `exports/01-visao-geral.png`, `exports/01-visao-geral-escuro.png` |
-| Visão geral · primeiro uso (vazio, com os 3 passos de integração) | `exports/01-visao-geral-primeiro-uso.png` |
-| Visão geral · carregando (esqueletos na forma do conteúdo) | `exports/01-visao-geral-carregando.png` |
-| Visão geral · sem conexão com a API (dados parados, pílula "Reconectando…") | `exports/01-visao-geral-sem-conexao.png` |
-| Jobs com a folha de um job que falhou | `exports/02-jobs-detalhe.png` |
-| Filas: ocupação do limite, fila, retry, falhas e "Alterar" | `exports/03-filas.png` |
-| Agendamentos: só leitura (o app declara pelo SDK), próximo e último disparo | `exports/03-agendamentos.png` |
-| Filas · folha "Limite de concorrência" (sem limite / no máximo N, com o efeito previsto) | `exports/03-filas-limite.png` |
-| Agendamentos · folha do agendamento (regra, próximos 3 disparos, últimos disparos com "Abrir job", payload) | `exports/03-agendamento-detalhe.png` |
-| Projetos: endpoint de cada um, simulado e sem endpoint, e os comandos do terminal | `exports/04-projetos.png` |
-| Entrar (claro, escuro e senha incorreta) | `exports/05-entrar.png`, `exports/05-entrar-erro.png` |
+| Overview (light and dark) | `exports/01-overview.png`, `exports/01-overview-dark.png` |
+| Overview · first run (empty, with the 3 integration steps) | `exports/01-overview-first-run.png` |
+| Overview · loading (skeletons in the shape of the content) | `exports/01-overview-loading.png` |
+| Overview · no connection to the API (data frozen, "Reconnecting…" pill) | `exports/01-overview-offline.png` |
+| Jobs with the sheet of a failed job | `exports/02-job-detail.png` |
+| Queues: limit usage, queued, retry, failures and "Change" | `exports/03-queues.png` |
+| Schedules: read only (the app declares them through the SDK), next and last run | `exports/03-schedules.png` |
+| Queues · "Concurrency limit" sheet (no limit / at most N, with the expected effect) | `exports/03-queues-limit.png` |
+| Schedules · schedule sheet (rule, next 3 runs, last runs with "Open job", payload) | `exports/03-schedule-detail.png` |
+| Projects: each one's endpoint, simulated and without endpoint, and the terminal commands | `exports/04-projects.png` |
+| Sign in (light, dark and wrong password) | `exports/05-sign-in.png`, `exports/05-sign-in-error.png` |
 
-### Decisões da rodada de autenticação
+### Decisions from the authentication round
 
-- **O rodapé do menu tem o usuário** (iniciais, nome, e-mail) e o botão Sair, abaixo das instâncias, em todas as telas.
-- **Entrar é uma coluna centralizada, sem o painel lateral do Lastro.** O painel é uma ferramenta interna, e quem chega nele já sabe o que é.
-- **Não há cadastro nem "esqueci a senha" na tela.** Quem tem acesso ao servidor cria e troca senhas com `runner user …`, e a tela de entrar ensina o comando.
-- **Projetos continua só leitura no painel.** A API key aparece uma vez, no terminal, e nunca passa pelo navegador.
+- **The menu footer has the user** (initials, name, email) and the Sign out button, below the instances, on every screen.
+- **Sign in is a centered column, without Lastro's side panel.** The dashboard is an internal tool, and whoever reaches it already knows what it is.
+- **There is no sign up or "forgot password" on the screen.** Whoever has access to the server creates and changes passwords with `runner user …`, and the sign in screen teaches the command.
+- **Projects stays read only in the dashboard.** The API key shows up once, in the terminal, and never goes through the browser.
 
-### Decisões da primeira rodada
+### Decisions from the first round
 
-- **Agendamentos é só leitura.** Quem declara é o app (`syncSchedules`). Editar pelo painel criaria duas fontes da verdade, e o próximo sync do app desfaria a mudança.
-- **O limite da fila pode ser alterado pelo painel** ("Alterar"), porque o runner aceita `PUT /v1/queues/{name}` de qualquer lado e a última escrita vale. A nota abaixo da tabela avisa isso.
-- **A pílula do topo mostra a conexão:** "Ao vivo" (positivo; "· atualiza a cada segundo" quando o SSE cai e o painel volta ao polling), "Conectando…" (neutro) e "Reconectando…" (atenção). Sem conexão, os números ficam parados e um aviso diz desde quando.
+- **Schedules is read only.** The app is what declares them (`syncSchedules`). Editing from the dashboard would create two sources of truth, and the app's next sync would undo the change.
+- **The queue limit can be changed from the dashboard** ("Change"), because the runner accepts `PUT /v1/queues/{name}` from either side and the last write wins. The note below the table warns about this.
+- **The top pill shows the connection:** "Live" (positive; "· refreshes every second" when SSE drops and the dashboard falls back to polling), "Connecting…" (neutral) and "Reconnecting…" (warning). Without a connection, the numbers freeze and a notice says since when.
 
-### Decisões da rodada de limites e papéis
+### Decisions from the limits and roles round
 
-- **A folha do agendamento também é só leitura.** Ela responde "quando roda de novo?" e "os últimos deram certo?". Cada disparo abre o job, e a nota no fim lembra que mudar é pelo app.
-- **Limite por chave e ritmo aparecem embaixo do limite total** ("1 por chave", "60 por minuto"), em legenda. A folha de limite só edita a concorrência e lista os outros limites, que vêm do app.
-- **Quem é viewer não vê botões de ação** ("Alterar", "Tentar de novo", "Cancelar job"). O rodapé diz "Só leitura" antes do e-mail. A API recusa do mesmo jeito; o painel só não oferece o que não vai funcionar.
+- **The schedule sheet is also read only.** It answers "when does it run again?" and "did the last ones work?". Each run opens the job, and the note at the end reminds that changes go through the app.
+- **Per-key limit and rate appear below the total limit** ("1 per key", "60 per minute"), as a caption. The limit sheet only edits concurrency and lists the other limits, which come from the app.
+- **Viewers do not see action buttons** ("Change", "Retry", "Cancel job"). The footer says "Read only" before the email. The API refuses the same way; the dashboard just does not offer what will not work.
 
-## Ainda falta
+## Still missing
 
-- O item "Configurações" do menu ainda não tem tela; o painel não o mostra.
-- Estados vazios de Jobs, Filas e Agendamentos (só a visão geral tem).
-- Componentes em `00 · Componentes` (pílula, item de menu, linha de tabela, folha), para as telas usarem instâncias.
-- No canvas, a SN Pro desenha `=>` como a ligadura `⇒` nos blocos de código. No código do painel, use `font-variant-ligatures: none` nos blocos de código.
+- The "Settings" menu item has no screen yet; the dashboard does not show it.
+- Empty states for Jobs, Queues and Schedules (only the overview has them).
+- Components in `00 · Componentes` (pill, menu item, table row, sheet), so screens use instances.
+- On the canvas, SN Pro draws `=>` as the `⇒` ligature in code blocks. In the dashboard code, use `font-variant-ligatures: none` on code blocks.

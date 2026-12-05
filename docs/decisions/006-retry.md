@@ -1,28 +1,30 @@
-# 006: Retry com backoff, jitter e dead letter
+*[Leia em português](006-retry.pt-BR.md)*
 
-**Data:** 2026-12-04
+# 006: Retry with backoff, jitter and dead letter
 
-## Contexto
+**Date:** 2026-12-04
 
-Na fase 2 toda falha era final. Mas a maioria das falhas é passageira: o app reiniciando, um timeout, um limite de taxa. E o runner nunca sabe se uma falha "de verdade" aconteceu: um timeout pode esconder um job que rodou (fase 2).
+## Context
 
-## Decisão
+In phase 2 every failure was final. But most failures are transient: the app restarting, a timeout, a rate limit. And the runner never knows whether a "real" failure happened: a timeout can hide a job that ran (phase 2).
 
-- **Retry não é um estado**: o job volta para `pending` com `run_at` no futuro. O claim já filtrava `run_at <= now()`, então o mesmo índice parcial e a mesma query servem. `failed` passa a ser final (o dead letter).
-- **Backoff exponencial com "equal jitter"**: espera entre `base × 2^(n-1) / 2` e `base × 2^(n-1)`, teto de 1 h. Metade fixa evita retries quase imediatos (o problema do full jitter); metade aleatória espalha a manada.
-- **O erro decide se vale retentar.** Erros são retentáveis por padrão; um erro que implementa `Retryable() bool` pode dizer que não. Para HTTP: `5xx`, `408`, `429`, timeout e rede retentam; outros `4xx` são finais. O app controla isso pelo status que devolve.
-- **`Retry-After` do app vence o backoff.** Quem sabe quando vai estar pronto é o app.
-- **Opções por job** (`max_attempts`, `retry_delay_ms`, `timeout_ms`), não por fila. Cobrem o que o Lastro usa do pg-boss sem uma tabela de configuração de filas, que pode vir depois como padrão.
-- **`job_attempts`**: uma linha por tentativa, gravada no mesmo statement que muda o job (um `WITH ... UPDATE ... INSERT`). O job guarda só a última tentativa; o histórico mostra o que aconteceu.
-- **Cancelar não interrompe** uma tentativa em andamento, só descarta o resultado e impede retries. Interromper exigiria avisar o worker certo em outra instância (fase 10, `LISTEN/NOTIFY`).
+## Decision
 
-## Por quê
+- **Retry is not a state**: the job goes back to `pending` with `run_at` in the future. The claim already filtered `run_at <= now()`, so the same partial index and the same query work. `failed` becomes final (the dead letter).
+- **Exponential backoff with "equal jitter"**: waits between `base × 2^(n-1) / 2` and `base × 2^(n-1)`, capped at 1 h. The fixed half avoids near-immediate retries (the problem with full jitter); the random half spreads the herd.
+- **The error decides whether a retry is worth it.** Errors are retryable by default; an error that implements `Retryable() bool` can say no. For HTTP: `5xx`, `408`, `429`, timeout and network errors retry; other `4xx` are final. The app controls this through the status it returns.
+- **The app's `Retry-After` beats the backoff.** The app is the one that knows when it will be ready.
+- **Per-job options** (`max_attempts`, `retry_delay_ms`, `timeout_ms`), not per queue. They cover what Lastro uses from pg-boss without a queue configuration table, which may come later as a default.
+- **`job_attempts`**: one row per attempt, written in the same statement that changes the job (a `WITH ... UPDATE ... INSERT`). The job keeps only the last attempt; the history shows what happened.
+- **Cancel does not interrupt** an attempt in progress, it only discards the result and prevents retries. Interrupting would require notifying the right worker in another instance (phase 10, `LISTEN/NOTIFY`).
 
-- At-least-once é o máximo que dá para garantir; o retry é o que transforma "pelo menos uma vez" em "quase sempre dá certo", e a idempotência do app (protocolo) fecha a conta.
-- Usar o status HTTP como sinal não exige nada novo do app: é o que qualquer framework já devolve.
+## Why
 
-## Limites conhecidos
+- At-least-once is the most that can be guaranteed; retry is what turns "at least once" into "almost always works", and the app's idempotency (protocol) closes the gap.
+- Using the HTTP status as the signal requires nothing new from the app: it is what any framework already returns.
 
-- **A precisão do agendamento é o intervalo de polling** (500 ms com a fila vazia). Um retry marcado para daqui a 150 ms sai em até 500 ms. Fase 10 (`LISTEN/NOTIFY`) ou acordar o worker no próximo `run_at` resolvem.
-- **Um job cancelado enquanto roda ocupa o slot** até a chamada HTTP terminar.
-- **`job_attempts` cresce sem limite.** Arquivamento e limpeza de jobs antigos é tema futuro, junto com o bloat da tabela `jobs`.
+## Known limits
+
+- **Scheduling precision is the polling interval** (500 ms with an empty queue). A retry set for 150 ms from now goes out within 500 ms. Phase 10 (`LISTEN/NOTIFY`) or waking the worker at the next `run_at` solve it.
+- **A job canceled while running holds the slot** until the HTTP call ends.
+- **`job_attempts` grows without limit.** Archiving and cleaning up old jobs is a future topic, together with the bloat of the `jobs` table.

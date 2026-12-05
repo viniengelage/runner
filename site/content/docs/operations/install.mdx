@@ -1,0 +1,39 @@
+---
+title: Installation
+description: Docker image, binary or source code.
+---
+
+The runner needs **Postgres 18+**. It creates its tables in its own schema (`runner`, or the one in `RUNNER_SCHEMA`) and applies the migrations on startup, so it can share a Postgres you already have.
+
+## Docker
+
+```sh
+docker run -e DATABASE_URL=postgres://... -p 8080:8080 ghcr.io/viniengelage/runner:latest
+```
+
+Images for linux amd64 and arm64, with version tags (`1.2.3`, `1.2`) and `latest`. A Compose example is in [Getting started](/en/docs/getting-started).
+
+## Binary
+
+Download the `.tar.gz` for your platform (linux and macOS, amd64 and arm64) from the GitHub releases page, verify it with `checksums.txt` and run:
+
+```sh
+runner version
+DATABASE_URL=postgres://... runner serve
+```
+
+## From source
+
+Requires Go 1.27+.
+
+```sh
+git clone https://github.com/viniengelage/runner && cd runner
+make dev   # Postgres in Docker, migrations and the runner on :8080
+```
+
+## In production
+
+- **Multiple instances** pointing to the same database work without extra configuration. See [How it works](/en/docs/how-it-works#multiple-instances).
+- **Graceful shutdown:** on `SIGTERM`, the runner stops picking up jobs and waits for the running ones for up to `RUNNER_SHUTDOWN_TIMEOUT`. Those that do not finish go back to the queue through the lease.
+- **Health:** `GET /health` responds `200` when the database is reachable; `runner health` does the same from the command line (useful in `HEALTHCHECK`).
+- **TLS:** put a proxy in front. The dashboard cookie is set with `Secure` when the proxy sends `X-Forwarded-Proto: https`.

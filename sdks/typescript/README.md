@@ -1,10 +1,12 @@
+*[Leia em português](README.pt-BR.md)*
+
 # runner-sdk (TypeScript)
 
-Cliente e handler para o [runner](../../README.md). Implementa o [protocolo](../../docs/protocol.md); qualquer linguagem pode fazer o mesmo sem SDK.
+Client and handler for the [runner](../../README.md). It implements the [protocol](../../docs/protocol.md); any language can do the same without an SDK.
 
-Funciona em Bun, Node 18+, Deno e runtimes de borda (Cloudflare Workers): só usa Fetch API e Web Crypto, sem dependências.
+Works on Bun, Node 18+, Deno and edge runtimes (Cloudflare Workers): it only uses the Fetch API and Web Crypto, with no dependencies.
 
-## Uso
+## Usage
 
 ```ts
 import { createRunner, PermanentError, RetryLaterError } from 'runner-sdk';
@@ -21,19 +23,19 @@ const runner = createRunner<Queues>({
 });
 ```
 
-### Enfileirar
+### Enqueue
 
 ```ts
 await runner.enqueue('email.send', { to, template: 'welcome' }, {
-  idempotencyKey: `welcome:${userId}`, // repetir a chamada devolve o mesmo job
+  idempotencyKey: `welcome:${userId}`, // repeating the call returns the same job
   maxAttempts: 5,
-  delayMs: 60_000,                      // ou runAt: new Date(...)
+  delayMs: 60_000,                      // or runAt: new Date(...)
 });
 ```
 
-Com `idempotencyKey`, o cliente também retenta sozinho erros de rede e `5xx`. Sem chave ele não retenta: se a resposta se perdeu, repetir criaria um segundo job.
+With `idempotencyKey`, the client also retries network errors and `5xx` on its own. Without a key it does not retry: if the response was lost, repeating would create a second job.
 
-### Receber
+### Receive
 
 ```ts
 Bun.serve({
@@ -43,89 +45,89 @@ Bun.serve({
       await sendEmail(payload, { signal: job.signal });
     },
     'invoices.submit': async ({ invoiceId }, job) => {
-      if (await alreadySubmitted(job.id)) return;          // idempotente pelo id do job
+      if (await alreadySubmitted(job.id)) return;          // idempotent by job id
       const r = await provider.submit(invoiceId);
       if (r.status === 429) throw new RetryLaterError(30); // 503 + Retry-After: 30
-      if (r.status === 400) throw new PermanentError(r.message); // 422: sem retry
+      if (r.status === 400) throw new PermanentError(r.message); // 422: no retry
     },
   }),
 });
 ```
 
-| O handler | Resposta | O runner |
+| The handler | Response | The runner |
 |---|---|---|
-| retorna | `204` | `completed` |
-| lança `PermanentError` | `422` | `failed`, sem retry |
-| lança `RetryLaterError(s)` | `503` + `Retry-After` | tenta de novo em `s` segundos |
-| lança qualquer outro erro | `500` | tenta de novo com backoff |
-| fila sem handler | `503` | tenta de novo (num deploy gradual, a versão nova pode ainda não ter chegado) |
-| assinatura inválida | `401` | nada roda |
+| returns | `204` | `completed` |
+| throws `PermanentError` | `422` | `failed`, no retry |
+| throws `RetryLaterError(s)` | `503` + `Retry-After` | tries again in `s` seconds |
+| throws any other error | `500` | tries again with backoff |
+| queue without a handler | `503` | tries again (in a gradual deploy, the new version may not have arrived yet) |
+| invalid signature | `401` | nothing runs |
 
-`runner.handler()` devolve `(req: Request) => Promise<Response>`: serve para `Bun.serve`, Hono (`app.post('/jobs', (c) => handle(c.req.raw))`), rotas do Next.js e `Deno.serve`.
+`runner.handler()` returns `(req: Request) => Promise<Response>`: it works with `Bun.serve`, Hono (`app.post('/jobs', (c) => handle(c.req.raw))`), Next.js routes and `Deno.serve`.
 
-**O mesmo job pode chegar mais de uma vez, até ao mesmo tempo** (timeout, retry, uma instância do runner que morre). Use `job.id` como chave de idempotência, com uma garantia do seu banco (`UNIQUE`), antes de efeitos que não podem repetir.
+**The same job can arrive more than once, even at the same time** (timeout, retry, a runner instance that dies). Use `job.id` as the idempotency key, backed by a guarantee from your database (`UNIQUE`), before effects that cannot repeat.
 
-### Passos duráveis
+### Durable steps
 
-Um job longo vira uma sequência de passos. Cada passo roda uma vez e tem o resultado guardado no runner; se algo falhar, ou o app reiniciar, só o passo que falhou roda de novo:
+A long job becomes a sequence of steps. Each step runs once and has its result stored in the runner; if something fails, or the app restarts, only the step that failed runs again:
 
 ```ts
 'report.build': async ({ officeId }, job) => {
   const rows = await job.step.run('fetch', () => loadRows(officeId));
   await job.step.run('charge', () => billing.charge(officeId, rows.length));
-  await job.step.sleep('cool-down', 24 * 3600_000);   // não segura worker
+  await job.step.sleep('cool-down', 24 * 3600_000);   // does not hold a worker
   await job.step.run('follow-up', () => remind(officeId));
 },
 ```
 
-- Ids únicos no job e estáveis entre deploys. Renomear um passo de um fluxo em andamento faz ele rodar de novo.
-- O código fora de `step.run` roda em toda chamada: efeitos só dentro dos passos.
-- Resultados passam por JSON (uma `Date` volta como string); até 1 MiB cada.
-- `job.attempt` conta as tentativas do passo atual; `maxAttempts` vale por passo.
-- `Promise.all` com vários passos funciona, mas roda um passo por chamada, em sequência.
+- Ids unique within the job and stable across deploys. Renaming a step of a flow in progress makes it run again.
+- Code outside `step.run` runs on every call: side effects only inside steps.
+- Results go through JSON (a `Date` comes back as a string); up to 1 MiB each.
+- `job.attempt` counts the attempts of the current step; `maxAttempts` applies per step.
+- `Promise.all` with several steps works, but runs one step per call, in sequence.
 
-### Cron e filas
+### Cron and queues
 
 ```ts
 await runner.schedule('report:daily', { queue: 'email.send', cron: '0 8 * * 1-5', timezone: 'America/Sao_Paulo', payload: {...} });
 await runner.unschedule('report:daily');
 
-// todos os schedules com o prefixo passam a ser exatamente estes: cria/atualiza e apaga o resto
+// all schedules with the prefix become exactly these: creates/updates and deletes the rest
 await runner.syncSchedules('routine:', routines.map((r) => [`routine:${r.id}`, { queue: 'routine.run', cron: r.cron, payload: { routineId: r.id } }]));
 
-await runner.setConcurrency('invoices.submit', 2); // no máximo 2 ao mesmo tempo, em todas as instâncias
+await runner.setConcurrency('invoices.submit', 2); // at most 2 at the same time, across all instances
 
-// só os campos passados mudam; null remove o limite
+// only the fields passed change; null removes the limit
 await runner.configureQueue('ai.generate', {
-  keyConcurrency: 1,                          // 1 por concurrencyKey de cada vez
-  rateLimit: { limit: 60, periodMs: 60_000 }, // no máximo 60 iniciados por minuto
+  keyConcurrency: 1,                          // 1 per concurrencyKey at a time
+  rateLimit: { limit: 60, periodMs: 60_000 }, // at most 60 started per minute
 });
 await runner.enqueue('ai.generate', { officeId: 42 }, { concurrencyKey: 'office:42' });
 ```
 
-## Migrando do pg-boss
+## Migrating from pg-boss
 
 | pg-boss | runner-sdk |
 |---|---|
 | `boss.send(q, data, { retryLimit: 3, retryDelay: 5, expireInSeconds: 600 })` | `runner.enqueue(q, data, { maxAttempts: 4, retryDelayMs: 5000, timeoutMs: 600_000 })` |
 | `boss.sendAfter(q, data, opts, date)` | `runner.enqueue(q, data, { runAt: date })` |
 | `boss.schedule(q, cron, data, { tz, key })` | `runner.schedule(key, { queue: q, cron, timezone: tz, payload: data })` |
-| `getSchedules` + `unschedule` em loop | `runner.syncSchedules(prefix, wanted)` |
+| `getSchedules` + `unschedule` in a loop | `runner.syncSchedules(prefix, wanted)` |
 | `singletonKey` (+ `singletonSeconds`) | `{ dedupKey }` (+ `dedupWindowMs`) |
-| `boss.work(q, { localConcurrency: 2 }, fn)` | `runner.setConcurrency(q, 2)` + `runner.handler({ [q]: fn })` (o limite é **global**, não por processo) |
-| `throw` para retentar | `throw` (500); `PermanentError` para não retentar |
-| `boss.work` puxa jobs (processo worker) | o runner chama o seu app por HTTP: o "worker" vira um `Bun.serve` |
+| `boss.work(q, { localConcurrency: 2 }, fn)` | `runner.setConcurrency(q, 2)` + `runner.handler({ [q]: fn })` (the limit is **global**, not per process) |
+| `throw` to retry | `throw` (500); `PermanentError` to not retry |
+| `boss.work` pulls jobs (worker process) | the runner calls your app over HTTP: the "worker" becomes a `Bun.serve` |
 
-Diferenças que importam:
+Differences that matter:
 
-- **retryLimit conta retries, maxAttempts conta tentativas**: `retryLimit: 3` = `maxAttempts: 4`.
-- **O backoff é sempre exponencial com jitter.** Não há delay fixo.
-- **Um job por requisição.** O `batchSize` do pg-boss não existe: o runner controla a concorrência.
+- **retryLimit counts retries, maxAttempts counts attempts**: `retryLimit: 3` = `maxAttempts: 4`.
+- **Backoff is always exponential with jitter.** There is no fixed delay.
+- **One job per request.** pg-boss's `batchSize` does not exist: the runner controls concurrency.
 
-## Exemplo e testes
+## Example and tests
 
 ```sh
-bun test                       # unitários (sem runner)
-bunx tsc --noEmit              # tipos
-bun examples/app.ts --produce  # contra um runner local (veja o cabeçalho do arquivo)
+bun test                       # unit tests (no runner)
+bunx tsc --noEmit              # types
+bun examples/app.ts --produce  # against a local runner (see the file header)
 ```

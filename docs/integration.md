@@ -1,50 +1,52 @@
-# Integração: como colocar o runner num app
+*[Leia em português](integration.pt-BR.md)*
 
-> Guia escrito para ser seguido por um agente (ou uma pessoa) que vai integrar o runner num app existente. Cada passo tem **o que fazer**, **como verificar** e **o que não fazer**. A seção final cobre o caso concreto do Lastro (`~/Projects/pbo`, hoje em pg-boss).
+# Integration: how to put the runner into an app
+
+> Guide written to be followed by an agent (or a person) integrating the runner into an existing app. Each step has **what to do**, **how to verify** and **what not to do**. The final section covers the concrete case of Lastro (`~/Projects/pbo`, on pg-boss today).
 >
-> Fontes de verdade, se algo aqui divergir: [`docs/protocol.md`](protocol.md) (contrato HTTP) e [`sdks/typescript/README.md`](../sdks/typescript/README.md) (SDK).
+> Sources of truth, if anything here disagrees: [`docs/protocol.md`](protocol.md) (HTTP contract) and [`sdks/typescript/README.md`](../sdks/typescript/README.md) (SDK).
 
-## 1. Modelo mental (leia antes de mudar código)
+## 1. Mental model (read before changing code)
 
 ```
- app (produtor)                    runner                          app (consumidor)
- ──────────────                    ──────                          ────────────────
- runner.enqueue(q, payload) ──►  POST /v1/jobs  ──► tabela jobs
-                                  worker pega o job (lease)
-                                  POST <endpoint do projeto> ──►  runner.handler({ [q]: fn })
+ app (producer)                    runner                          app (consumer)
+ ──────────────                    ──────                          ──────────────
+ runner.enqueue(q, payload) ──►  POST /v1/jobs  ──► jobs table
+                                  worker takes the job (lease)
+                                  POST <project endpoint> ──►     runner.handler({ [q]: fn })
                                   2xx → completed               ◄── 204
                                   5xx/408/429/timeout → retry   ◄── 500 / 503 + Retry-After
-                                  outro 4xx → failed            ◄── 422
+                                  other 4xx → failed            ◄── 422
 ```
 
-- O runner **não roda código do app**. Ele guarda o job e chama o app por HTTP, com uma requisição assinada. O "worker" do app passa a ser um servidor HTTP.
-- **Projeto** é a unidade de isolamento. Cada projeto tem uma API key (`rk_...`, para enfileirar), um signing secret (para o app verificar quem chama) e um endpoint (a URL que recebe os jobs).
-- **A entrega é pelo menos uma vez.** O mesmo job pode chegar duas vezes, inclusive ao mesmo tempo (timeout seguido de retry, ou uma instância do runner que morre). O handler precisa ser idempotente, e `job.id` é a chave para isso.
+- The runner **does not run app code**. It stores the job and calls the app over HTTP, with a signed request. The app's "worker" becomes an HTTP server.
+- **Project** is the unit of isolation. Each project has an API key (`rk_...`, to enqueue), a signing secret (so the app can verify who is calling) and an endpoint (the URL that receives the jobs).
+- **Delivery is at least once.** The same job can arrive twice, even at the same time (a timeout followed by a retry, or a runner instance that dies). The handler must be idempotent, and `job.id` is the key for that.
 
-## 2. Invariantes (MUST / NEVER)
+## 2. Invariants (MUST / NEVER)
 
-| # | Regra | Por quê |
+| # | Rule | Why |
 |---|---|---|
-| I1 | **MUST** tornar idempotente todo efeito colateral do handler, usando `job.id` (um `UNIQUE` no banco ou o `Idempotency-Key` do provedor). | Entrega pelo menos uma vez. Os laboratórios das fases 3 e 4 mostraram o job rodando 3 vezes sem isso. |
-| I2 | **MUST** derivar a `idempotencyKey` do `enqueue` daquilo que causou o job (`invoice:42:submit`), nunca de um valor aleatório gerado a cada chamada. | Uma chave aleatória não deduplica nada. |
-| I3 | **NEVER** expor a porta do runner (8080) na internet sem HTTPS na frente. | O painel pede login (decisão 010), mas a senha e o cookie de sessão só ficam protegidos com TLS. Prefira rede interna ou túnel. |
-| I4 | **NEVER** expor publicamente o endpoint que recebe jobs sem verificar a assinatura. `runner.handler` já verifica, então não monte um handler à mão. | Qualquer um poderia disparar jobs. |
-| I5 | **MUST** lançar `PermanentError` para falhas que um retry não resolve (payload inválido, registro apagado), e erro comum para o resto. | Erro comum é retentado até `maxAttempts`. |
-| I6 | **NEVER** fazer o handler esperar mais que o `timeoutMs` do job (padrão `RUNNER_DISPATCH_TIMEOUT`, 30 s). Passe `job.signal` para `fetch` e verifique-o em laços longos. | Quando o tempo acaba, o runner desiste e retenta, mas o handler continua rodando. Junto com I1, isso evita trabalho em dobro. |
-| I7 | **MUST** manter o mesmo mapa de tipos `Queues` no produtor e no consumidor. | Os tipos só existem no app: o runner trata o payload como JSON opaco. |
-| I8 | **NEVER** criar schedules com chaves que colidam entre funcionalidades. Use um prefixo por funcionalidade (`routine:`, `sweep:`) e `syncSchedules(prefix, ...)`. | O `syncSchedules` apaga tudo do prefixo que não estiver na lista recebida. |
+| I1 | **MUST** make every side effect of the handler idempotent, using `job.id` (a `UNIQUE` in the database or the provider's `Idempotency-Key`). | At-least-once delivery. The labs in phases 3 and 4 showed the job running 3 times without it. |
+| I2 | **MUST** derive the `enqueue` `idempotencyKey` from what caused the job (`invoice:42:submit`), never from a random value generated on each call. | A random key deduplicates nothing. |
+| I3 | **NEVER** expose the runner port (8080) to the internet without HTTPS in front. | The dashboard requires login (decision 010), but the password and the session cookie are only protected with TLS. Prefer an internal network or a tunnel. |
+| I4 | **NEVER** publicly expose the endpoint that receives jobs without verifying the signature. `runner.handler` already verifies it, so do not build a handler by hand. | Anyone could trigger jobs. |
+| I5 | **MUST** throw `PermanentError` for failures a retry will not fix (invalid payload, deleted record), and a plain error for the rest. | A plain error is retried up to `maxAttempts`. |
+| I6 | **NEVER** make the handler wait longer than the job's `timeoutMs` (default `RUNNER_DISPATCH_TIMEOUT`, 30 s). Pass `job.signal` to `fetch` and check it in long loops. | When time runs out, the runner gives up and retries, but the handler keeps running. Together with I1, this avoids doing the work twice. |
+| I7 | **MUST** keep the same `Queues` type map in the producer and the consumer. | The types only exist in the app: the runner treats the payload as opaque JSON. |
+| I8 | **NEVER** create schedules with keys that collide across features. Use one prefix per feature (`routine:`, `sweep:`) and `syncSchedules(prefix, ...)`. | `syncSchedules` deletes everything under the prefix that is not in the list it receives. |
 
-## 3. Pré-requisitos
+## 3. Prerequisites
 
-- **Postgres 18+** (por causa do `uuidv7()`). Pode ser o Postgres do próprio app, num schema separado (`RUNNER_SCHEMA`, padrão `runner`).
-- **Imagem do runner:** `docker build -t runner:<versão> .` na raiz deste repositório (22 MB, distroless, nonroot). Não há registry configurado ainda.
-- **SDK:** sem npm por enquanto. O SDK está em `sdks/typescript/src`, sem dependências; ver o passo 5.
+- **Postgres 18+** (because of `uuidv7()`). It can be the app's own Postgres, in a separate schema (`RUNNER_SCHEMA`, default `runner`).
+- **Runner image:** `docker build -t runner:<version> .` at the root of this repository (22 MB, distroless, nonroot). There is no registry configured yet.
+- **SDK:** no npm for now. The SDK is in `sdks/typescript/src`, with no dependencies; see step 5.
 
-## 4. Passo a passo genérico
+## 4. Generic step by step
 
-### Passo 1: banco
+### Step 1: database
 
-Com o papel `postgres` (ou o DBA), uma vez por ambiente:
+With the `postgres` role (or the DBA), once per environment:
 
 ```sql
 CREATE ROLE app_runner LOGIN PASSWORD '...';
@@ -52,59 +54,59 @@ GRANT CONNECT ON DATABASE app TO app_runner;
 CREATE SCHEMA runner AUTHORIZATION app_runner;
 ```
 
-Ser dono do schema basta: o runner cria e migra as próprias tabelas, e não precisa de `CREATE` no banco. Ele não lê nem escreve fora desse schema.
+Owning the schema is enough: the runner creates and migrates its own tables, and does not need `CREATE` on the database. It does not read or write outside that schema.
 
-**Verificar:** `docker run --rm -e DATABASE_URL=postgres://app_runner:...@db:5432/app runner:<v> migrate` termina com `migration applied version=0010_queue_limits` (ou sem mensagem nenhuma, se já estava migrado). O `serve` também migra ao subir, e várias instâncias ao mesmo tempo são seguras graças a um advisory lock.
+**Verify:** `docker run --rm -e DATABASE_URL=postgres://app_runner:...@db:5432/app runner:<v> migrate` ends with `migration applied version=0010_queue_limits` (or no message at all, if it was already migrated). `serve` also migrates on startup, and several instances at the same time are safe thanks to an advisory lock.
 
-### Passo 2: serviço no compose
+### Step 2: compose service
 
 ```yaml
 runner:
-  image: runner:<versão>
+  image: runner:<version>
   restart: unless-stopped
   environment:
     DATABASE_URL: postgres://app_runner:${DB_RUNNER_PASSWORD:?}@db:5432/app
-    # opcionais, com padrões razoáveis (README do runner)
+    # optional, with reasonable defaults (runner README)
     RUNNER_DISPATCH_TIMEOUT: 30s
-  expose: ["8080"]          # só rede interna (I3); nada de "ports:"
+  expose: ["8080"]          # internal network only (I3); no "ports:"
   depends_on:
     db: { condition: service_healthy }
 ```
 
-A imagem já tem `HEALTHCHECK` (o subcomando `runner health`).
+The image already has a `HEALTHCHECK` (the `runner health` subcommand).
 
-**Verificar:** `docker compose ps runner` mostra `healthy`.
+**Verify:** `docker compose ps runner` shows `healthy`.
 
-### Passo 3: projeto, chave e secret
+### Step 3: project, key and secret
 
-Uma vez por ambiente:
+Once per environment:
 
 ```sh
-docker compose run --rm runner project create app --endpoint http://worker:3001/jobs   # imprime a API key, uma única vez
-docker compose run --rm runner project secret app                                       # imprime o signing secret (pode ser lido de novo)
-docker compose run --rm runner project endpoint app http://worker:3001/jobs             # trocar o endpoint depois
+docker compose run --rm runner project create app --endpoint http://worker:3001/jobs   # prints the API key, only once
+docker compose run --rm runner project secret app                                       # prints the signing secret (can be read again)
+docker compose run --rm runner project endpoint app http://worker:3001/jobs             # change the endpoint later
 ```
 
-A API key só é mostrada nesse momento. Se perder, crie um projeto novo.
+The API key is only shown at this moment. If you lose it, create a new project.
 
-**Verificar:** `curl -H "Authorization: Bearer $KEY" http://runner:8080/v1/queues`, de dentro da rede, responde `200`.
+**Verify:** `curl -H "Authorization: Bearer $KEY" http://runner:8080/v1/queues`, from inside the network, responds `200`.
 
-### Passo 4: variáveis do app
+### Step 4: app variables
 
-| Variável | Processo | Valor |
+| Variable | Process | Value |
 |---|---|---|
-| `RUNNER_URL` | produtor e consumidor | `http://runner:8080` |
-| `RUNNER_API_KEY` | quem enfileira ou agenda | saída do `project create` |
-| `RUNNER_SIGNING_SECRET` | quem recebe jobs | saída do `project secret` |
-| porta do receptor (ex.: `JOBS_PORT=3001`) | quem recebe jobs | precisa bater com o endpoint do projeto |
+| `RUNNER_URL` | producer and consumer | `http://runner:8080` |
+| `RUNNER_API_KEY` | whoever enqueues or schedules | output of `project create` |
+| `RUNNER_SIGNING_SECRET` | whoever receives jobs | output of `project secret` |
+| receiver port (e.g. `JOBS_PORT=3001`) | whoever receives jobs | must match the project endpoint |
 
-### Passo 5: SDK no app
+### Step 5: SDK in the app
 
-Enquanto não houver publicação no npm: **copie `sdks/typescript/src/` para o app** como um pacote interno (ex.: `packages/runner-sdk/src/`), com um `package.json` mínimo, e anote no topo do README do pacote o commit de origem deste repositório. São cinco arquivos, sem dependências, e usam só Fetch API e Web Crypto (sem `node:`).
+While there is no npm release: **copy `sdks/typescript/src/` into the app** as an internal package (e.g. `packages/runner-sdk/src/`), with a minimal `package.json`, and note at the top of the package README the source commit of this repository. It is five files, with no dependencies, and they use only the Fetch API and Web Crypto (no `node:`).
 
-Para atualizar, copie de novo e rode os testes do SDK (`sdks/typescript/test/`, que dá para copiar também).
+To update, copy again and run the SDK tests (`sdks/typescript/test/`, which you can copy too).
 
-### Passo 6: tipos e cliente
+### Step 6: types and client
 
 ```ts
 import { createRunner } from 'runner-sdk';
@@ -114,11 +116,11 @@ export type Queues = { 'email.send': EmailMessage /* ... */ };
 export const runner = createRunner<Queues>({
   url: config.runner.url,
   apiKey: config.runner.apiKey,
-  signingSecret: config.runner.signingSecret, // só no processo consumidor
+  signingSecret: config.runner.signingSecret, // only in the consumer process
 });
 ```
 
-### Passo 7: consumidor
+### Step 7: consumer
 
 ```ts
 Bun.serve({
@@ -134,144 +136,144 @@ Bun.serve({
 });
 ```
 
-Tradução do resultado do handler para resposta HTTP e efeito no runner:
+How the handler result maps to the HTTP response and the effect in the runner:
 
-| Resultado do handler | Resposta | Efeito no runner |
+| Handler result | Response | Effect in the runner |
 |---|---|---|
-| retorna | `204` | `completed` |
-| lança `PermanentError` | `422` | `failed`, sem retry |
-| lança `RetryLaterError(s)` | `503` + `Retry-After` | tenta de novo depois de `s` segundos |
-| lança outro erro | `500` | tenta de novo com backoff exponencial e jitter |
+| returns | `204` | `completed` |
+| throws `PermanentError` | `422` | `failed`, no retry |
+| throws `RetryLaterError(s)` | `503` + `Retry-After` | tries again after `s` seconds |
+| throws another error | `500` | tries again with exponential backoff and jitter |
 
-**Verificar:** enfileire um job de teste e veja a tabela `runner.jobs` (seção 6) chegar a `completed` com `attempts = 1`.
+**Verify:** enqueue a test job and watch the `runner.jobs` table (section 6) reach `completed` with `attempts = 1`.
 
-### Passo 8: produtor
+### Step 8: producer
 
 ```ts
 await runner.enqueue('email.send', msg, { maxAttempts: 6, idempotencyKey: `welcome:${userId}` });
 ```
 
-- Sem `idempotencyKey`, o SDK **não** retenta erros de rede, porque repetir poderia criar um job duplicado. Com a chave, ele retenta até 2 vezes.
-- Uma chave repetida com o mesmo payload devolve o job original (`200`). Com um payload diferente, lança `RunnerError` com `code: 'idempotency_key_reused'` (`409`).
+- Without `idempotencyKey`, the SDK does **not** retry network errors, because repeating could create a duplicate job. With the key, it retries up to 2 times.
+- A repeated key with the same payload returns the original job (`200`). With a different payload, it throws `RunnerError` with `code: 'idempotency_key_reused'` (`409`).
 
-### Passo 9: limites e cron (quando migrar essas filas)
+### Step 9: limits and cron (when migrating those queues)
 
 ```ts
-await runner.setConcurrency('ai.task', 2);   // limite GLOBAL, somando todas as instâncias
+await runner.setConcurrency('ai.task', 2);   // GLOBAL limit, summing all instances
 await runner.syncSchedules('routine:', rows.map((r) => [`routine:${r.id}`, { queue: 'routine.run', cron: r.cron, timezone: TZ, payload: {...} }]));
 await runner.schedule('sweep:invoices', { queue: 'invoices.sweep', cron: '* * * * *', timezone: TZ });
 ```
 
-Os dois são idempotentes, então podem rodar a cada boot ou num sync periódico. Um schedule sem mudança de `cron` e `timezone` mantém o seu `next_run_at`.
+Both are idempotent, so they can run on every boot or in a periodic sync. A schedule with no change to `cron` and `timezone` keeps its `next_run_at`.
 
-## 5. Tradução do pg-boss
+## 5. pg-boss translation
 
 | pg-boss | runner |
 |---|---|
-| `boss.send(q, d, { retryLimit: N })` | `runner.enqueue(q, d, { maxAttempts: N + 1 })` (**tentativas, não retries**) |
-| `retryDelay: s`, `retryBackoff` | `retryDelayMs: s * 1000`. O backoff é sempre exponencial com jitter; não existe delay fixo. |
+| `boss.send(q, d, { retryLimit: N })` | `runner.enqueue(q, d, { maxAttempts: N + 1 })` (**attempts, not retries**) |
+| `retryDelay: s`, `retryBackoff` | `retryDelayMs: s * 1000`. Backoff is always exponential with jitter; there is no fixed delay. |
 | `expireInSeconds: s` | `timeoutMs: s * 1000` |
-| `boss.sendAfter(q, d, o, date)` / `startAfter` | `{ runAt: date }` ou `{ delayMs }` |
-| `singletonKey` | `dedupKey`: um job por chave na fila enquanto ele espera ou roda |
-| `singletonKey` + `singletonSeconds` | `dedupKey` + `dedupWindowMs`: também conta os criados dentro da janela, mesmo já terminados |
-| (não existe) | `idempotencyKey`: repetir o mesmo pedido devolve o mesmo job, para sempre; payload diferente é erro `409` |
-| `boss.schedule(q, cron, d, { tz, key })` | `runner.schedule(\`prefixo:${key}\`, { queue: q, cron, timezone: tz, payload: d })` |
-| `getSchedules` + `unschedule` em loop | `runner.syncSchedules(prefixo, lista)` |
-| `boss.work(q, { localConcurrency: n })` | `runner.setConcurrency(q, n)`, que é **global** e não por processo |
-| `boss.work(q, { batchSize })` | não existe: um job por requisição |
-| job lança erro → retry | handler lança erro → retry; `PermanentError` para não retentar |
-| jobs no schema `pgboss` | jobs no schema `runner` (`jobs`, `job_attempts`, `schedules`, `queues`) |
+| `boss.sendAfter(q, d, o, date)` / `startAfter` | `{ runAt: date }` or `{ delayMs }` |
+| `singletonKey` | `dedupKey`: one job per key in the queue while it waits or runs |
+| `singletonKey` + `singletonSeconds` | `dedupKey` + `dedupWindowMs`: also counts the ones created within the window, even if already finished |
+| (does not exist) | `idempotencyKey`: repeating the same request returns the same job, forever; a different payload is a `409` error |
+| `boss.schedule(q, cron, d, { tz, key })` | `runner.schedule(\`prefix:${key}\`, { queue: q, cron, timezone: tz, payload: d })` |
+| `getSchedules` + `unschedule` in a loop | `runner.syncSchedules(prefix, list)` |
+| `boss.work(q, { localConcurrency: n })` | `runner.setConcurrency(q, n)`, which is **global** and not per process |
+| `boss.work(q, { batchSize })` | does not exist: one job per request |
+| job throws an error → retry | handler throws an error → retry; `PermanentError` to not retry |
+| jobs in the `pgboss` schema | jobs in the `runner` schema (`jobs`, `job_attempts`, `schedules`, `queues`) |
 
-## 6. Observar
+## 6. Observe
 
-O painel fica em `http://runner:8080/` e pede login. Crie a conta com `docker compose exec runner runner user add <e-mail>`; a senha gerada aparece uma única vez. Pelo banco:
+The dashboard is at `http://runner:8080/` and requires login. Create the account with `docker compose exec runner runner user add <email>`; the generated password is shown only once. From the database:
 
 ```sql
--- estado por fila na última hora
+-- state per queue in the last hour
 SELECT queue, state, count(*) FROM runner.jobs WHERE created_at > now() - interval '1 hour' GROUP BY 1, 2 ORDER BY 1, 2;
--- falhas finais recentes, com o motivo
+-- recent final failures, with the reason
 SELECT id, queue, attempts, last_error, finished_at FROM runner.jobs WHERE state = 'failed' ORDER BY finished_at DESC LIMIT 20;
--- histórico de tentativas de um job
+-- attempt history of a job
 SELECT attempt, worker, outcome, error, finished_at - started_at AS took FROM runner.job_attempts WHERE job_id = '<id>' ORDER BY attempt;
 ```
 
-Para dar mais uma tentativa a um job `failed`, depois de corrigir a causa: `runner.retry(id)` ou `POST /v1/jobs/{id}/retry`.
+To give a `failed` job one more attempt, after fixing the cause: `runner.retry(id)` or `POST /v1/jobs/{id}/retry`.
 
-## 7. Migrar sem big bang
+## 7. Migrate without a big bang
 
-1. Suba o runner e o receptor HTTP **ao lado** do pg-boss. Nada muda de comportamento ainda.
-2. Migre **uma fila**. Troque o produtor dessa fila para `runner.enqueue` e mantenha o `boss.work` antigo, para drenar o que já estava na fila do pg-boss.
-3. Observe por alguns dias (seção 6). O critério é não haver `failed` inesperado e `attempts` ficar em 1 na maioria dos jobs.
-4. Remova o `boss.work` da fila migrada quando a fila do pg-boss esvaziar.
-5. Próxima fila.
+1. Bring up the runner and the HTTP receiver **next to** pg-boss. No behavior changes yet.
+2. Migrate **one queue**. Switch that queue's producer to `runner.enqueue` and keep the old `boss.work`, to drain what was already in the pg-boss queue.
+3. Observe for a few days (section 6). The criterion is no unexpected `failed` and `attempts` staying at 1 for most jobs.
+4. Remove the `boss.work` of the migrated queue when the pg-boss queue is empty.
+5. Next queue.
 
-**Rollback** de uma fila: volte o produtor para `boss.send`. Os jobs que já estão no runner terminam normalmente, porque o receptor continua no ar.
+**Rollback** of a queue: switch the producer back to `boss.send`. Jobs already in the runner finish normally, because the receiver stays up.
 
-## 8. Armadilhas conhecidas
+## 8. Known pitfalls
 
-- **Fila sem handler responde `503`**, que é retentável (para não matar jobs durante um deploy gradual). Um nome de fila digitado errado só aparece como `failed` depois de `maxAttempts`, com `last_error: no handler for queue X`.
-- **Cancelar não interrompe a chamada HTTP que já saiu.** O resultado dela é descartado.
-- **Precisão do agendamento:** cerca de 1 s para o cron. Um job novo é pego em milissegundos (aviso entre instâncias, fase 10); sem o aviso, em até `RUNNER_POLL_INTERVAL` (2 s).
-- **`job_attempts` cresce sem limite.** Ainda não há limpeza automática.
-- **Relógio:** a assinatura tolera 5 minutos de diferença entre os relógios. Fora disso, o receptor responde `401` e o job é retentado até falhar.
+- **A queue without a handler responds `503`**, which is retryable (so jobs are not killed during a gradual deploy). A misspelled queue name only shows up as `failed` after `maxAttempts`, with `last_error: no handler for queue X`.
+- **Cancelling does not interrupt the HTTP call already sent.** Its result is discarded.
+- **Scheduling precision:** about 1 s for cron. A new job is picked up in milliseconds (notification between instances, phase 10); without the notification, within `RUNNER_POLL_INTERVAL` (2 s).
+- **`job_attempts` grows without limit.** There is no automatic cleanup yet.
+- **Clock:** the signature tolerates 5 minutes of difference between clocks. Beyond that, the receiver responds `401` and the job is retried until it fails.
 
 ---
 
-## Apêndice: Lastro (`~/Projects/pbo`)
+## Appendix: Lastro (`~/Projects/pbo`)
 
-Estado levantado em 2026-12-04. Confira de novo antes de agir, porque o repositório muda.
+State surveyed on 2026-12-04. Check again before acting, because the repository changes.
 
-**Leia antes:** `AGENTS.md` e `CONSTITUICAO.md` do Lastro. Regras que afetam esta integração:
-- só `packages/config` lê `process.env`;
-- variável nova vira uma seção em `packages/config/src/sections/`, entra em `PROCESSES`, em `docs/infra/mapa-de-ligacao.md`, no `docker-compose.yml` e no `.env.example`;
-- camadas: `config` ← `queue` ← `core` ← `apps`;
-- comentário é exceção;
-- decisões técnicas vão em `docs/decisoes/NNN-nome.md`;
-- antes de dizer que funciona, rode `format`, `lint`, `typecheck`, `test` e `smoke`.
+**Read first:** Lastro's `AGENTS.md` and `CONSTITUICAO.md`. Rules that affect this integration:
+- only `packages/config` reads `process.env`;
+- a new variable becomes a section in `packages/config/src/sections/`, goes into `PROCESSES`, `docs/infra/mapa-de-ligacao.md`, `docker-compose.yml` and `.env.example`;
+- layers: `config` ← `queue` ← `core` ← `apps`;
+- comments are the exception;
+- technical decisions go in `docs/decisoes/NNN-nome.md`;
+- before saying it works, run `format`, `lint`, `typecheck`, `test` and `smoke`.
 
-### Onde está o pg-boss hoje
+### Where pg-boss is today
 
-| Arquivo | Papel |
+| File | Role |
 |---|---|
 | `packages/queue/src/index.ts` | `QUEUES`, `QueuePayloads`, `SEND_OPTIONS`, `sendJob`, `createBoss` |
-| `apps/api/src/shared/queue.ts` | `enqueueEmail` (sem `await`, com `retryLimit: 5` e `retryBackoff`) e `sendJobs` (o job sink do core) |
-| `apps/worker/src/index.ts` | todos os `boss.work` e `boss.schedule`; `syncRoutines` |
-| `infra/postgres/init/01-roles.sh` | cria `lastro_owner`, `lastro_app` e o schema `pgboss`. **Só roda quando o volume é criado.** |
-| `docker-compose.yml` | serviço `worker` (`./lastro worker`), sem portas expostas |
+| `apps/api/src/shared/queue.ts` | `enqueueEmail` (no `await`, with `retryLimit: 5` and `retryBackoff`) and `sendJobs` (the core's job sink) |
+| `apps/worker/src/index.ts` | all `boss.work` and `boss.schedule` calls; `syncRoutines` |
+| `infra/postgres/init/01-roles.sh` | creates `lastro_owner`, `lastro_app` and the `pgboss` schema. **Only runs when the volume is created.** |
+| `docker-compose.yml` | `worker` service (`./lastro worker`), no exposed ports |
 
-### Plano para a primeira fila: `email.send`
+### Plan for the first queue: `email.send`
 
-1. **Banco:**
-   - Em `01-roles.sh`, crie o papel `lastro_runner` e o schema `runner AUTHORIZATION lastro_runner` (passo 1), com a senha vinda de `DB_RUNNER_PASSWORD`. Isso vale para volumes novos.
-   - Para os bancos que já existem (dev e produção), rode o mesmo SQL uma vez à mão e documente esse passo na decisão.
+1. **Database:**
+   - In `01-roles.sh`, create the `lastro_runner` role and the schema `runner AUTHORIZATION lastro_runner` (step 1), with the password from `DB_RUNNER_PASSWORD`. This covers new volumes.
+   - For databases that already exist (dev and production), run the same SQL once by hand and document this step in the decision.
 2. **Compose:**
-   - Adicione o serviço `runner` (passo 2) e `expose: ["3001"]` no `worker`.
-   - A origem da imagem (build a partir de `../runner`, ou uma imagem publicada no servidor) é **decisão a confirmar com o usuário**. O servidor usa Openship (decisão 015 do Lastro).
+   - Add the `runner` service (step 2) and `expose: ["3001"]` on `worker`.
+   - The image source (build from `../runner`, or an image published on the server) is a **decision to confirm with the user**. The server uses Openship (Lastro decision 015).
 3. **Config:**
-   - Crie a seção `runner` em `packages/config/src/sections/runner.ts` com `RUNNER_URL` e `RUNNER_API_KEY`, e `RUNNER_SIGNING_SECRET` e `JOBS_PORT` só para o worker.
-   - Coloque essa seção em `PROCESSES.api` e `PROCESSES.worker`.
-   - Acrescente valores de placeholder em `PLACEHOLDER_ENV`.
-4. **SDK:** copie para `packages/runner-sdk` (passo 5) e importe em `packages/queue`. O `runner` fica no pacote `queue`, ao lado do `createBoss`, reaproveitando `QueuePayloads` como o mapa `Queues` (I7).
-5. **Produtor:**
-   - Em `enqueueEmail`, troque `boss.send(...)` por `runner.enqueue(QUEUES.sendEmail, m, { maxAttempts: 6 })`, porque `retryLimit: 5` equivale a 6 tentativas.
-   - Mantenha a chamada sem `await` e o `.catch` (o tempo de resposta não pode revelar se o e-mail existe).
-   - Chave de idempotência: não há uma natural (o mesmo e-mail pode ser reenviado de propósito), então fica sem chave.
-6. **Consumidor:**
-   - No `apps/worker`, um `Bun.serve({ port: JOBS_PORT, fetch: runner.handler({ [QUEUES.sendEmail]: ... }) })`.
-   - Idempotência (I1): passe `job.id` como header `Idempotency-Key` para o Resend no `sendWithResend` (`packages/emails/src/transports.ts`, que já aceita headers). **Confirme na documentação do Resend** se o header é suportado e por quanto tempo vale. O Mailpit, de dev, ignora o header.
-   - Mantenha o `boss.work(QUEUES.sendEmail)` até a fila do pg-boss esvaziar (seção 7).
-7. **Decisão:** escreva `docs/decisoes/NNN-runner.md` no Lastro: por que usar o runner, como ficam o schema e o papel no banco, a ordem de migração das filas e o rollback.
-8. **Verificar:**
-   - os comandos de verificação do `AGENTS.md`;
-   - um teste ponta a ponta que dispara um e-mail (ex.: um OTP) e o vê chegar no Mailpit;
-   - em `runner.jobs`, o job `completed` com `attempts = 1`.
+   - Create the `runner` section in `packages/config/src/sections/runner.ts` with `RUNNER_URL` and `RUNNER_API_KEY`, and `RUNNER_SIGNING_SECRET` and `JOBS_PORT` only for the worker.
+   - Put this section in `PROCESSES.api` and `PROCESSES.worker`.
+   - Add placeholder values in `PLACEHOLDER_ENV`.
+4. **SDK:** copy it into `packages/runner-sdk` (step 5) and import it in `packages/queue`. The `runner` lives in the `queue` package, next to `createBoss`, reusing `QueuePayloads` as the `Queues` map (I7).
+5. **Producer:**
+   - In `enqueueEmail`, replace `boss.send(...)` with `runner.enqueue(QUEUES.sendEmail, m, { maxAttempts: 6 })`, because `retryLimit: 5` equals 6 attempts.
+   - Keep the call without `await` and the `.catch` (the response time must not reveal whether the email exists).
+   - Idempotency key: there is no natural one (the same email can be resent on purpose), so it goes without a key.
+6. **Consumer:**
+   - In `apps/worker`, a `Bun.serve({ port: JOBS_PORT, fetch: runner.handler({ [QUEUES.sendEmail]: ... }) })`.
+   - Idempotency (I1): pass `job.id` as the `Idempotency-Key` header to Resend in `sendWithResend` (`packages/emails/src/transports.ts`, which already accepts headers). **Confirm in the Resend documentation** whether the header is supported and for how long it is valid. Mailpit, in dev, ignores the header.
+   - Keep `boss.work(QUEUES.sendEmail)` until the pg-boss queue is empty (section 7).
+7. **Decision:** write `docs/decisoes/NNN-runner.md` in Lastro: why use the runner, how the schema and the database role are set up, the order in which queues migrate and the rollback.
+8. **Verify:**
+   - the verification commands in `AGENTS.md`;
+   - an end-to-end test that triggers an email (e.g. an OTP) and sees it arrive in Mailpit;
+   - in `runner.jobs`, the job `completed` with `attempts = 1`.
 
-### Filas seguintes (depois de alguns dias estável)
+### Next queues (after a few stable days)
 
-| Fila | Como migra |
+| Queue | How it migrates |
 |---|---|
-| `routine.run` + `routine.sync` | `syncRoutines` vira `runner.syncSchedules('routine:', ...)`. O sync passa a rodar num cron do próprio runner (`runner.schedule('sweep:routines', { queue: 'routine.sync', cron: '* * * * *' })`) ou no boot do worker. `DomainError` continua sendo engolido com log, como hoje (sem retry). |
-| `ai.task` | `SEND_OPTIONS` → `{ maxAttempts: 4, retryDelayMs: 5000, timeoutMs: 600_000 }`. `localConcurrency: 2` → `setConcurrency('ai.task', 2)`. Hoje o handler lança erro quando `runAiTask` devolve `'retry'`, e isso continua igual. |
-| `invoices.submit` | `{ maxAttempts: 3, retryDelayMs: 10_000, timeoutMs: 120_000 }`, `setConcurrency(…, 2)`, `idempotencyKey: \`invoice:${invoiceId}:submit\``. Se o provedor de NFS-e mandar esperar, use `RetryLaterError`. |
-| `ai.sweep`, `invoices.sweep` | `runner.schedule('sweep:ai', ...)` e `runner.schedule('sweep:invoices', ...)` a cada minuto, com `timezone: TIMEZONE`. |
-| job sink (`setJobSink`) | `sendJob` passa a usar `runner.enqueue` com as opções de `SEND_OPTIONS` traduzidas. Feito isso, o `createBoss` pode sair. |
+| `routine.run` + `routine.sync` | `syncRoutines` becomes `runner.syncSchedules('routine:', ...)`. The sync runs on a cron in the runner itself (`runner.schedule('sweep:routines', { queue: 'routine.sync', cron: '* * * * *' })`) or at worker boot. `DomainError` is still swallowed with a log, as today (no retry). |
+| `ai.task` | `SEND_OPTIONS` → `{ maxAttempts: 4, retryDelayMs: 5000, timeoutMs: 600_000 }`. `localConcurrency: 2` → `setConcurrency('ai.task', 2)`. Today the handler throws when `runAiTask` returns `'retry'`, and that stays the same. |
+| `invoices.submit` | `{ maxAttempts: 3, retryDelayMs: 10_000, timeoutMs: 120_000 }`, `setConcurrency(…, 2)`, `idempotencyKey: \`invoice:${invoiceId}:submit\``. If the NFS-e provider says to wait, use `RetryLaterError`. |
+| `ai.sweep`, `invoices.sweep` | `runner.schedule('sweep:ai', ...)` and `runner.schedule('sweep:invoices', ...)` every minute, with `timezone: TIMEZONE`. |
+| job sink (`setJobSink`) | `sendJob` uses `runner.enqueue` with the `SEND_OPTIONS` translated. Once that is done, `createBoss` can go. |

@@ -1,0 +1,71 @@
+---
+title: Enqueue jobs
+description: The SDK's typed client and the options for each job.
+---
+
+## The client
+
+```ts
+import { createRunner } from 'runner-sdk';
+
+type Queues = {
+  'email.send': { to: string; template: 'welcome' | 'reminder' };
+  'invoices.submit': { invoiceId: string };
+};
+
+export const runner = createRunner<Queues>({
+  url: process.env.RUNNER_URL!,
+  apiKey: process.env.RUNNER_API_KEY!,             // runner project create <slug>
+  signingSecret: process.env.RUNNER_SIGNING_SECRET!, // runner project secret <slug>
+});
+```
+
+The `Queues` type maps each queue name to its payload shape: `enqueue` and `handler` are checked end to end. The SDK has no dependencies and runs on Bun, Node 20+, Deno and Cloudflare Workers.
+
+## Enqueue
+
+```ts
+const job = await runner.enqueue('email.send', { to, template: 'welcome' }, {
+  idempotencyKey: `welcome:${userId}`,
+  maxAttempts: 5,
+});
+```
+
+| Option | Default | |
+|---|---|---|
+| `maxAttempts` | `3` | Total attempts, including the first (1 to 100). |
+| `retryDelayMs` | `1000` | Base of the exponential backoff. `0` retries immediately. |
+| `timeoutMs` | from the runner (30 s) | How long to wait for the app's response on each attempt. |
+| `runAt` | now | Does not run before this date. See [Schedule](/en/docs/guides/schedule). |
+| `delayMs` | | Shortcut for `runAt = now + delayMs`. |
+| `idempotencyKey` | | The same key returns the same job, forever. |
+| `dedupKey`, `dedupWindowMs` | | Merges similar requests into a single job. See [Deduplication](/en/docs/guides/deduplication). |
+| `concurrencyKey` | | Groups jobs for the queue's per-key limit. See [Limits](/en/docs/guides/limits). |
+
+## Retrying the enqueue itself
+
+With `idempotencyKey`, the client retries network errors and `5xx` on its own: if the first attempt created the job and the response was lost, the second returns the same job. **Without a key, it does not retry**, because repeating could create a second job.
+
+<Callout>
+  Use a key that identifies the intent, not the request: `invoice:42:submit`, not a UUID generated on the spot.
+</Callout>
+
+## Query and control
+
+```ts
+const j = await runner.getJob(job.id);   // state, attempts, last error
+await runner.cancel(job.id);             // pending or running
+await runner.retry(job.id);              // failed or cancelled: one more attempt, now
+```
+
+## Without the SDK
+
+It is just HTTP:
+
+```sh
+curl -X POST $RUNNER_URL/v1/jobs -H "Authorization: Bearer $KEY" \
+  -H "Idempotency-Key: welcome:42" \
+  -d '{"queue": "email.send", "payload": {"to": "ana@example.com"}, "max_attempts": 5}'
+```
+
+All fields are in the [API reference](/en/docs/reference/api).

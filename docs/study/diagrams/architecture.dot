@@ -3,29 +3,29 @@ digraph G {
   node [fontname="Helvetica", fontsize=13, shape=box, style="rounded,filled", fillcolor="white", color="#222222", penwidth=1.4, margin="0.25,0.12"];
   edge [fontname="Helvetica", fontsize=11, color="#333333", penwidth=1.2];
 
-  subgraph cluster_clients { label="Seus apps"; fontname="Helvetica-Bold"; fontsize=12; style="dashed,rounded"; color="#777777";
-    lastro [label="Lastro\n(SDK TypeScript)"];
-    other  [label="Outro projeto\n(SDK ou HTTP)"];
+  subgraph cluster_clients { label="Your apps"; fontname="Helvetica-Bold"; fontsize=12; style="dashed,rounded"; color="#777777";
+    lastro [label="Lastro\n(TypeScript SDK)"];
+    other  [label="Another project\n(SDK or HTTP)"];
   }
 
-  subgraph cluster_runner { label="runner  (um binário Go)"; fontname="Helvetica-Bold"; fontsize=13; style="rounded,filled"; fillcolor="#f2f2f2"; color="#222222"; penwidth=1.6;
-    api   [label="API pública\n/v1/jobs", fillcolor="#dddddd"];
-    mgmt  [label="API de gestão\n/api/..."];
-    dash  [label="Painel\n(HTML embutido)"];
-    pool  [label="Pool de workers\n(goroutines)", fillcolor="#dddddd"];
-    sched [label="Scheduler\n(fase 6)", style="rounded,dashed"];
-    reap  [label="Reaper\n(fase 4)", style="rounded,dashed"];
+  subgraph cluster_runner { label="runner  (one Go binary)"; fontname="Helvetica-Bold"; fontsize=13; style="rounded,filled"; fillcolor="#f2f2f2"; color="#222222"; penwidth=1.6;
+    api   [label="Public API\n/v1/jobs", fillcolor="#dddddd"];
+    mgmt  [label="Management API\n/api/..."];
+    dash  [label="Dashboard\n(embedded HTML)"];
+    pool  [label="Worker pool\n(goroutines)", fillcolor="#dddddd"];
+    sched [label="Scheduler\n(phase 6)", style="rounded,dashed"];
+    reap  [label="Reaper\n(phase 4)", style="rounded,dashed"];
   }
 
   db [label="Postgres\nschema \"runner\"", shape=cylinder, fillcolor="#cccccc", style="filled"];
 
-  lastro -> api [label="enfileira"];
+  lastro -> api [label="enqueues"];
   other  -> api;
-  dash -> mgmt [label="consulta\n1x/s"];
+  dash -> mgmt [label="polls\n1x/s"];
   api  -> db  [label="INSERT"];
   mgmt -> db;
   pool -> db  [label="claim\nSKIP LOCKED", dir=both];
   sched -> db [style=dashed];
   reap -> db  [style=dashed];
-  pool -> lastro [xlabel="pool despacha\npara o app (fase 2)", style=dashed, constraint=false, fontsize=10];
+  pool -> lastro [xlabel="pool dispatches\nto the app (phase 2)", style=dashed, constraint=false, fontsize=10];
 }

@@ -1,0 +1,75 @@
+---
+title: MCP
+description: Agentes leem a documentação e operam as filas de um projeto pelo servidor MCP embutido.
+---
+
+Todo runner serve um servidor [MCP](https://modelcontextprotocol.io) em `POST /mcp` (Streamable HTTP, sem sessão). Um agente como o Claude Code, o Cursor ou o Claude Desktop usa esse endpoint para ler a documentação desta versão e, com a API key de um projeto, ver e operar as filas desse projeto.
+
+## Conectar
+
+Sem chave, só a documentação:
+
+```sh
+claude mcp add --transport http runner http://localhost:8080/mcp
+```
+
+Com a API key de um projeto (impressa por `runner project create`), também as ferramentas do projeto:
+
+```sh
+claude mcp add --transport http runner http://localhost:8080/mcp \
+  --header "Authorization: Bearer rk_..."
+```
+
+Em clientes configurados por JSON:
+
+```json
+{
+  "mcpServers": {
+    "runner": {
+      "type": "http",
+      "url": "http://localhost:8080/mcp",
+      "headers": { "Authorization": "Bearer rk_..." }
+    }
+  }
+}
+```
+
+Uma chave inválida recebe `401`. O servidor não troca uma chave errada por acesso só à documentação, porque isso pareceria um projeto sem filas.
+
+## Ferramentas
+
+**Documentação** (sempre disponíveis, em `pt` ou `en`):
+
+| Ferramenta | O que faz |
+|---|---|
+| `search_docs` | busca por palavras, sem diferenciar acento nem maiúsculas, e devolve as páginas com o trecho que bateu |
+| `read_doc` | uma página inteira em Markdown |
+| `list_docs` | todas as páginas |
+
+A documentação vem embutida no binário: o agente lê a da versão com que está falando, com ou sem o site no ar.
+
+**Projeto** (com API key, só o projeto da chave):
+
+| Ferramenta | O que faz |
+|---|---|
+| `queue_stats` | filas agora: rodando, pendentes, em retry, falhas finais na última hora e limites |
+| `failure_summary` | falhas finais agrupadas por fila e erro, as mais frequentes primeiro |
+| `list_jobs` | jobs mais recentes, com filtro por estado e fila |
+| `get_job` | um job inteiro: payload, opções, cada tentativa com erro e duração, e os passos |
+| `list_schedules` | crons, próximas execuções e como terminou a última |
+| `enqueue_job` | enfileira um job, com `run_at`, `delay_ms`, idempotência e as demais opções |
+| `cancel_job` | cancela um job pendente ou rodando |
+| `retry_job` | dá mais uma tentativa a um job falho ou cancelado |
+| `configure_queue` | muda os limites de uma fila (concorrência, por chave, taxa) |
+
+As quatro últimas mudam algo e são marcadas assim para o cliente, que costuma pedir confirmação antes de chamá-las. Os direitos são os da API `/v1`: quem tem a chave já podia fazer o mesmo por HTTP.
+
+## Exemplos de pedido
+
+- "Por que a fila emails está falhando?" O agente chama `failure_summary`, depois `get_job` no último job do grupo, e lê o erro de cada tentativa.
+- "Reenfileira os jobs de cobrança que falharam hoje por timeout." `list_jobs` com `state: failed` e `queue`, depois `retry_job` em cada um.
+- "Como agendo um job para uma data?" `search_docs` com "agendar data" e `read_doc` em `guides/schedule`.
+
+## Em produção
+
+O endpoint fica na mesma porta da API. Exponha `/mcp` só onde a API já é exposta, sempre atrás de TLS: a API key vai no header de cada requisição.

@@ -8,7 +8,7 @@ import (
 	"time"
 )
 
-// The experiment from docs/notes/fase-1.md, also available in the dashboard.
+// The experiment from docs/notes/phase-1.md, also available in the dashboard.
 //
 //	go test -run TestClaimExperiment -v ./internal/lab/
 func TestClaimExperiment(t *testing.T) {

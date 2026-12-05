@@ -1,16 +1,18 @@
-# Site de documentação
+*[Leia em português](README.pt-BR.md)*
 
-O site público do runner, em [Fumadocs](https://fumadocs.dev) com export estático. Não entra na imagem Docker nem no binário.
+# Documentation site
+
+The runner's public site, in [Fumadocs](https://fumadocs.dev) with static export. It is not part of the Docker image or the binary.
 
 ```sh
 bun install
 bun run dev      # http://localhost:3000
-bun run build    # gera out/, HTML estático para qualquer hospedagem
+bun run build    # generates out/, static HTML for any hosting
 ```
 
-- Dois idiomas, sempre com o prefixo na URL: `/pt/docs/...` e `/en/docs/...`. A raiz `/` escolhe pelo idioma do navegador.
-- As páginas ficam em `content/docs`: `x.mdx` em português e `x.en.mdx` em inglês, com o mesmo caminho (é o que faz o seletor de idioma levar à página equivalente). Os slugs ficam em português nos dois. A ordem do menu está em `meta.json` e `meta.en.json`. Página sem tradução cai no português.
-- Links internos levam o idioma: `/pt/docs/...` nas páginas em português, `/en/docs/...` nas em inglês.
-- `content/docs/referencia/protocolo.mdx` inclui `../docs/protocol.md`, a fonte do protocolo. A versão em inglês (`protocolo.en.mdx`) é uma tradução: atualize junto.
-- Os textos da interface do Fumadocs em português estão em `lib/pt-br.ts`.
-- O visual segue `design/design-system.md` (roxo da marca, SN Pro) em `app/global.css`.
+- Two languages, always with the prefix in the URL: `/en/docs/...` and `/pt/docs/...`. English is the default. The root `/` picks by the browser language.
+- Pages live in `content/docs`: `x.mdx` in English and `x.pt.mdx` in Portuguese, at the same path (that is what makes the language switcher go to the equivalent page). Slugs are in English in both. The menu order is in `meta.json` and `meta.pt.json`. A page without a translation falls back to English.
+- Internal links carry the language: `/en/docs/...` in English pages, `/pt/docs/...` in Portuguese pages.
+- `content/docs/reference/protocol.mdx` includes `../docs/protocol.md`, the source of the protocol, and `protocol.pt.mdx` includes its Portuguese version, `../docs/protocol.pt-BR.md`. Update both together.
+- The Portuguese texts for the Fumadocs interface are in `lib/pt-br.ts`.
+- The look follows `design/design-system.md` (brand purple, SN Pro) in `app/global.css`.

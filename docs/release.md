@@ -1,31 +1,33 @@
-# Como publicar uma versão
+*[Leia em português](release.pt-BR.md)*
 
-O runner tem dois artefatos com versões independentes: o **binário/imagem** (tag `vX.Y.Z` no git) e o **SDK** (`runner-sdk` no npm, versão no `sdks/typescript/package.json`). Mudou o protocolo? Os dois sobem juntos (veja `AGENTS.md`).
+# How to publish a version
 
-## Binário e imagem (automático pela tag)
+The runner has two artifacts with independent versions: the **binary/image** (tag `vX.Y.Z` in git) and the **SDK** (`runner-sdk` on npm, version in `sdks/typescript/package.json`). Changed the protocol? Both go up together (see `AGENTS.md`).
+
+## Binary and image (automatic from the tag)
 
 ```sh
 git tag v0.1.0 && git push origin v0.1.0
 ```
 
-O workflow `.github/workflows/release.yml`:
+The `.github/workflows/release.yml` workflow:
 
-- compila `runner` para linux e darwin (amd64 e arm64) com `runner version` dizendo `v0.1.0`, e anexa os `.tar.gz` e o `checksums.txt` a uma release do GitHub com as notas geradas pelos commits;
-- publica a imagem multi-arquitetura em `ghcr.io/viniengelage/runner:0.1.0` e `:0.1`. Não há `latest`: quem usa a imagem fixa a versão.
+- builds `runner` for linux and darwin (amd64 and arm64) with `runner version` saying `v0.1.0`, and attaches the `.tar.gz` files and `checksums.txt` to a GitHub release with notes generated from the commits;
+- publishes the multi-architecture image at `ghcr.io/viniengelage/runner:0.1.0` and `:0.1`. There is no `latest`: whoever uses the image pins the version.
 
-Na primeira publicação, o pacote no GHCR nasce privado. Para tornar a imagem pública: GitHub → Packages → runner → Package settings → Change visibility.
+On the first publish, the GHCR package is created private. To make the image public: GitHub → Packages → runner → Package settings → Change visibility.
 
 ## SDK (manual)
 
 ```sh
 cd sdks/typescript
-npm version patch            # ou minor/major; altera o package.json
-npm publish                  # prepublishOnly: tsc, bun test e build para dist/
+npm version patch            # or minor/major; changes package.json
+npm publish                  # prepublishOnly: tsc, bun test and build to dist/
 git push --follow-tags
 ```
 
-O pacote leva `dist/` (JS e `.d.ts`), `src/` (para os source maps), o README e a licença. Para ver o conteúdo sem publicar: `npm pack --dry-run`.
+The package ships `dist/` (JS and `.d.ts`), `src/` (for the source maps), the README and the license. To see the contents without publishing: `npm pack --dry-run`.
 
-## Antes de qualquer uma
+## Before either one
 
-O CI (`.github/workflows/ci.yml`) roda em todo push na `main` o mesmo que o `AGENTS.md` pede: gofmt, vet, `go test -race` com Postgres, testes e tipos do SDK, o SDK carregando no Node, e o painel compilado em dia.
+CI (`.github/workflows/ci.yml`) runs on every push to `main` the same thing `AGENTS.md` asks for: gofmt, vet, `go test -race` with Postgres, SDK tests and types, the SDK loading in Node, and the dashboard build up to date.

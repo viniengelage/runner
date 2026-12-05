@@ -1,23 +1,23 @@
-# Protocolo runner ↔ app
+# runner ↔ app protocol
 
-Este é o contrato entre o runner e o app que executa os jobs. Ele é o produto: o SDK TypeScript é só o primeiro cliente, e qualquer linguagem que siga este documento funciona.
+This is the contract between the runner and the app that executes the jobs. It is the product: the TypeScript SDK is only the first client, and any language that follows this document works.
 
-> Versão 1. Campos novos (como `steps`) são aditivos: um app que não os conhece continua funcionando. Mudar o formato da assinatura ou dos campos existentes é uma mudança incompatível.
+> Version 1. New fields (such as `steps`) are additive: an app that does not know them keeps working. Changing the format of the signature or of existing fields is a breaking change.
 
-## Visão geral
+## Overview
 
 ```
-app ──POST /v1/jobs (API key)──▶ runner ──grava──▶ Postgres
+app ──POST /v1/jobs (API key)──▶ runner ──writes──▶ Postgres
                                    │
-                    worker pega o job (SKIP LOCKED)
+                    worker claims the job (SKIP LOCKED)
                                    │
-app ◀──POST <endpoint> (assinado)──┘
-    └── 2xx = concluído · outro status, erro de rede ou timeout = falhou
+app ◀──POST <endpoint> (signed)────┘
+    └── 2xx = completed · other status, network error or timeout = failed
 ```
 
-Cada projeto tem **um endpoint** (`runner project endpoint <slug> <url>`). Todas as filas do projeto vão para ele; o app decide o que fazer pelo campo `queue`.
+Each project has **one endpoint** (`runner project endpoint <slug> <url>`). All the project's queues go to it; the app decides what to do from the `queue` field.
 
-## A requisição
+## The request
 
 ```http
 POST <endpoint>
@@ -36,42 +36,42 @@ Runner-Signature: t=1733300000,v1=9b35f372...
 }
 ```
 
-| Campo | |
+| Field | |
 |---|---|
-| `id` | ID do job. **É a chave de idempotência do app**: o mesmo job pode chegar mais de uma vez (veja abaixo). |
-| `queue` | Nome da fila, como foi enfileirado. |
-| `attempt` | Começa em 1 e sobe a cada retry. Com passos, conta as tentativas do passo atual. |
-| `payload` | O JSON enviado em `POST /v1/jobs`, sem alteração de conteúdo. |
-| `created_at` | Quando o job foi enfileirado. |
-| `steps` | Só em jobs com [passos](#passos-duráveis): os concluídos, `{"<id>": {"result": ...}}`. |
+| `id` | Job ID. **It is the app's idempotency key**: the same job can arrive more than once (see below). |
+| `queue` | Queue name, as it was enqueued. |
+| `attempt` | Starts at 1 and goes up on each retry. With steps, it counts the attempts of the current step. |
+| `payload` | The JSON sent in `POST /v1/jobs`, with its content unchanged. |
+| `created_at` | When the job was enqueued. |
+| `steps` | Only in jobs with [steps](#durable-steps): the completed ones, `{"<id>": {"result": ...}}`. |
 
-## A resposta
+## The response
 
-| O app responde | O runner faz |
+| The app answers | The runner does |
 |---|---|
-| `2xx` | `completed`. O corpo é ignorado. |
-| `2xx` com `Runner-Step` | Um passo novo terminou: grava e chama de novo (veja abaixo). |
-| `5xx`, `408`, `429` | Falha **retentável**: tenta de novo com backoff, até `max_attempts`. |
-| Outro `4xx` | Falha **final**, sem retry. É assim que o app diz "este pedido nunca vai dar certo" (payload inválido, registro apagado). |
-| `3xx` | Falha final. **Redirects não são seguidos.** |
-| Nada dentro do timeout | Retentável, com `no answer within ...`. O app pode ter feito o trabalho. |
-| Erro de conexão (DNS, recusada, TLS) | Retentável. |
+| `2xx` | `completed`. The body is ignored. |
+| `2xx` with `Runner-Step` | A new step finished: it stores it and calls again (see below). |
+| `5xx`, `408`, `429` | **Retryable** failure: tries again with backoff, up to `max_attempts`. |
+| Other `4xx` | **Final** failure, no retry. This is how the app says "this request will never work" (invalid payload, deleted record). |
+| `3xx` | Final failure. **Redirects are not followed.** |
+| Nothing within the timeout | Retryable, with `no answer within ...`. The app may have done the work. |
+| Connection error (DNS, refused, TLS) | Retryable. |
 
-`last_error` guarda `app answered <status>: <primeiro 1 KB do corpo>`, e cada tentativa fica registrada em `job_attempts`.
+`last_error` stores `app answered <status>: <first 1 KB of the body>`, and each attempt is recorded in `job_attempts`.
 
 ### Retry-After
 
-Se o app responder com `Retry-After` (em segundos, `120`, ou data HTTP), o runner espera esse tempo em vez do backoff, até o máximo de 1 hora. Serve para "estou sobrecarregado, volte em 30 s" e para limites de taxa de terceiros.
+If the app answers with `Retry-After` (in seconds, `120`, or an HTTP date), the runner waits that long instead of the backoff, up to a maximum of 1 hour. Use it for "I am overloaded, come back in 30 s" and for third-party rate limits.
 
 ### Backoff
 
-Sem `Retry-After`, a espera depois da tentativa *n* é sorteada entre `retry_delay_ms × 2^(n-1) / 2` e `retry_delay_ms × 2^(n-1)`, com teto de 1 hora. Com o padrão de 1 s: 0,5–1 s, 1–2 s, 2–4 s...
+Without `Retry-After`, the wait after attempt *n* is picked at random between `retry_delay_ms × 2^(n-1) / 2` and `retry_delay_ms × 2^(n-1)`, capped at 1 hour. With the default of 1 s: 0.5–1 s, 1–2 s, 2–4 s...
 
-## Passos duráveis
+## Durable steps
 
-Um job pode ser um fluxo de vários passos que sobrevive a falhas, deploys e esperas longas sem refazer o que já terminou (decisão 011). O app que não usa passos não muda nada.
+A job can be a multi-step flow that survives failures, deploys and long waits without redoing what already finished (decision 011). An app that does not use steps changes nothing.
 
-A cada chamada, o envelope traz em `steps` os passos já concluídos. O app pula esses (usa o resultado guardado), executa **o primeiro passo novo** e responde:
+On each call, the envelope carries the steps already completed in `steps`. The app skips those (it uses the stored result), runs **the first new step** and answers:
 
 ```http
 HTTP/1.1 200 OK
@@ -81,41 +81,41 @@ Content-Type: application/json
 {"id": "charge", "result": {"charged": 3}}
 ```
 
-O runner grava o passo e chama de novo na hora, agora com `charge` em `steps`. Para dormir, `{"id": "cool-down", "sleep_until": "2026-12-06T08:00:00Z"}`: o job volta à fila nesse horário, sem segurar worker, e o passo aparece em `steps` com `"result": null` só depois que o horário passar. Quando todos os passos estiverem feitos, o app responde `2xx` **sem** o header, e o job fica `completed`.
+The runner stores the step and calls again right away, now with `charge` in `steps`. To sleep, `{"id": "cool-down", "sleep_until": "2026-12-06T08:00:00Z"}`: the job goes back to the queue at that time, without holding a worker, and the step appears in `steps` with `"result": null` only after that time has passed. When all steps are done, the app answers `2xx` **without** the header, and the job becomes `completed`.
 
-| Regra | |
+| Rule | |
 |---|---|
-| `id` | 1 a 255 caracteres, único no job e estável entre deploys. |
-| `result` | Qualquer JSON, até 1 MiB. Sem `result`, vale `null`. |
-| `result` e `sleep_until` | Um ou outro, nunca os dois. |
-| Passos por job | Até 1000. |
-| Relato inválido | Falha final: a mesma chamada traria o mesmo relato. |
-| O mesmo `id` duas vezes | Vale o primeiro resultado. |
-| Falha num passo | Retry normal, mas `attempt` e `max_attempts` contam **por passo**: cada passo tem suas tentativas. |
+| `id` | 1 to 255 characters, unique in the job and stable across deploys. |
+| `result` | Any JSON, up to 1 MiB. Without `result`, it is `null`. |
+| `result` and `sleep_until` | One or the other, never both. |
+| Steps per job | Up to 1000. |
+| Invalid report | Final failure: the same call would bring the same report. |
+| The same `id` twice | The first result wins. |
+| Failure in a step | Normal retry, but `attempt` and `max_attempts` count **per step**: each step has its own attempts. |
 
-O código fora dos passos roda em toda chamada; efeitos que não podem repetir ficam dentro de um passo. Um passo ainda pode rodar duas vezes se o app morrer depois do efeito e antes de responder (pelo menos uma vez, veja abaixo).
+Code outside the steps runs on every call; effects that must not repeat go inside a step. A step can still run twice if the app dies after the effect and before answering (at least once, see below).
 
-O vetor de teste compartilhado está em `internal/protocol/testdata/steps.json`.
+The shared test vector is in `internal/protocol/testdata/steps.json`.
 
-## Opções por job
+## Options per job
 
-Em `POST /v1/jobs`, ao lado de `queue` e `payload`:
+In `POST /v1/jobs`, next to `queue` and `payload`:
 
-| Campo | Padrão | |
+| Field | Default | |
 |---|---|---|
-| `max_attempts` | `3` | Total de tentativas, a primeira incluída (1–100). |
-| `retry_delay_ms` | `1000` | Base do backoff (0–3600000). `0` retenta imediatamente. |
-| `timeout_ms` | `RUNNER_DISPATCH_TIMEOUT` | Quanto esperar a resposta em cada tentativa (100–900000). |
-| `idempotency_key` | — | Até 255 caracteres. Repetir o pedido com a mesma chave devolve o job original (`200`, header `Idempotent-Replayed: true`) em vez de criar outro. Mesma chave com fila ou payload diferente: `409`. Também aceito no header `Idempotency-Key`. |
-| `run_at` | agora | RFC 3339. O job não roda antes disso (até 1 ano à frente; no passado = já). |
-| `delay_ms` | — | Atalho para `run_at = agora + delay`. Não junto com `run_at`. |
-| `dedup_key` | — | Até 255 caracteres. Enquanto houver um job **da mesma fila** com essa chave em `pending` ou `running`, o pedido devolve esse job (`200`, header `Deduplicated: true`) em vez de criar outro. O payload pode ser diferente, e a chave volta a valer quando o job termina. |
-| `dedup_window_ms` | — | Com `dedup_key`: também devolve um job com a chave criado dentro da janela, mesmo que já tenha terminado (cancelados não contam). 1000 ms a 1 ano. É o "no máximo um por hora". |
-| `concurrency_key` | — | Até 255 caracteres. Agrupa jobs da fila para o `key_concurrency` dela (veja abaixo). Volta no job como `concurrency_key`. |
+| `max_attempts` | `3` | Total attempts, including the first (1–100). |
+| `retry_delay_ms` | `1000` | Backoff base (0–3600000). `0` retries immediately. |
+| `timeout_ms` | `RUNNER_DISPATCH_TIMEOUT` | How long to wait for the response on each attempt (100–900000). |
+| `idempotency_key` | none | Up to 255 characters. Repeating the request with the same key returns the original job (`200`, header `Idempotent-Replayed: true`) instead of creating another. Same key with a different queue or payload: `409`. Also accepted in the `Idempotency-Key` header. |
+| `run_at` | now | RFC 3339. The job does not run before this (up to 1 year ahead; in the past = right away). |
+| `delay_ms` | none | Shortcut for `run_at = now + delay`. Not together with `run_at`. |
+| `dedup_key` | none | Up to 255 characters. While there is a job **in the same queue** with this key in `pending` or `running`, the request returns that job (`200`, header `Deduplicated: true`) instead of creating another. The payload can differ, and the key is free again when the job finishes. |
+| `dedup_window_ms` | none | With `dedup_key`: also returns a job with the key created within the window, even if it already finished (cancelled ones do not count). 1000 ms to 1 year. This is "at most one per hour". |
+| `concurrency_key` | none | Up to 255 characters. Groups jobs in the queue for its `key_concurrency` (see below). Comes back on the job as `concurrency_key`. |
 
-**Idempotência × deduplicação.** A `idempotency_key` protege contra o *mesmo pedido* chegando duas vezes (retry de rede): vale para sempre, e payload diferente é erro. A `dedup_key` junta *pedidos diferentes* que não precisam de um job cada ("recalcular o relatório do escritório 42" disparado cinco vezes em seguida). Com as duas no mesmo pedido, a deduplicação é conferida primeiro.
+**Idempotency × deduplication.** The `idempotency_key` protects against the *same request* arriving twice (network retry): it lasts forever, and a different payload is an error. The `dedup_key` merges *different requests* that do not each need a job ("recalculate the report for office 42" fired five times in a row). With both in the same request, deduplication is checked first.
 
-Equivalência com o pg-boss: `singletonKey` → `dedup_key`; `singletonSeconds` → `dedup_window_ms`; `retryLimit: 3` → `max_attempts: 4`; `retryDelay: 5` → `retry_delay_ms: 5000`; `expireInSeconds: 600` → `timeout_ms: 600000`. O backoff é sempre exponencial.
+Equivalence with pg-boss: `singletonKey` → `dedup_key`; `singletonSeconds` → `dedup_window_ms`; `retryLimit: 3` → `max_attempts: 4`; `retryDelay: 5` → `retry_delay_ms: 5000`; `expireInSeconds: 600` → `timeout_ms: 600000`. Backoff is always exponential.
 
 ## Schedules (cron)
 
@@ -125,69 +125,69 @@ PUT /v1/schedules/{key}
  "max_attempts": 3, "retry_delay_ms": 1000, "timeout_ms": 30000}
 ```
 
-- Cria (`201`) ou substitui (`200`) o schedule da chave. Repetir com a mesma definição não muda nada nem adia o próximo disparo.
-- `cron`: 5 campos (minuto hora dia mês dia-da-semana) ou `@hourly`, `@daily`... `timezone`: nome IANA, padrão `UTC`.
-- Cada disparo é um job comum na fila indicada, com o payload do schedule. Disparos perdidos com o runner fora do ar viram **um** job, não vários.
-- `GET /v1/schedules`, `GET /v1/schedules/{key}`, `DELETE /v1/schedules/{key}` (`204`; jobs já criados continuam).
-- Chave: 1–255 caracteres entre letras, dígitos, `.`, `_`, `:` e `-`.
+- Creates (`201`) or replaces (`200`) the schedule for the key. Repeating with the same definition changes nothing and does not delay the next run.
+- `cron`: 5 fields (minute hour day month day-of-week) or `@hourly`, `@daily`... `timezone`: IANA name, default `UTC`.
+- Each run is a regular job in the given queue, with the schedule's payload. Runs missed while the runner was down become **one** job, not several.
+- `GET /v1/schedules`, `GET /v1/schedules/{key}`, `DELETE /v1/schedules/{key}` (`204`; jobs already created stay).
+- Key: 1–255 characters among letters, digits, `.`, `_`, `:` and `-`.
 
-## Limites por fila
+## Limits per queue
 
 ```http
 PUT /v1/queues/{name}
 {"concurrency": 2, "key_concurrency": 1, "rate_limit": {"limit": 60, "period_ms": 60000}}
 ```
 
-Todos valem **somando todas as instâncias do runner**:
+All of them apply **across all runner instances combined**:
 
-| Campo | |
+| Field | |
 |---|---|
-| `concurrency` | No máximo N jobs da fila rodando ao mesmo tempo (1–10000). |
-| `key_concurrency` | No máximo N rodando ao mesmo tempo **por `concurrency_key`** (1–10000). Jobs sem chave só respeitam os outros limites. |
-| `rate_limit` | No máximo `limit` jobs **iniciados** a cada `period_ms` (`limit` 1–1000000, `period_ms` 1000–86400000). É um token bucket: aceita rajadas de até `limit` e repõe aos poucos. Retries também gastam. |
+| `concurrency` | At most N jobs of the queue running at the same time (1–10000). |
+| `key_concurrency` | At most N running at the same time **per `concurrency_key`** (1–10000). Jobs without a key only respect the other limits. |
+| `rate_limit` | At most `limit` jobs **started** every `period_ms` (`limit` 1–1000000, `period_ms` 1000–86400000). It is a token bucket: it accepts bursts of up to `limit` and refills gradually. Retries also spend tokens. |
 
-Só os campos enviados mudam; os outros ficam como estão. `null` remove aquele limite (`{"concurrency": null}`), e trocar o `rate_limit` começa com o balde cheio. A resposta e o `GET /v1/queues` trazem `name`, `concurrency`, `key_concurrency`, `rate_limit`, `rate_period_ms` e `updated_at`. A fila não precisa existir antes: a configuração e os jobs só a referenciam pelo nome.
+Only the fields sent change; the others stay as they are. `null` removes that limit (`{"concurrency": null}`), and changing the `rate_limit` starts with a full bucket. The response and `GET /v1/queues` return `name`, `concurrency`, `key_concurrency`, `rate_limit`, `rate_period_ms` and `updated_at`. The queue does not need to exist beforehand: the configuration and the jobs only refer to it by name.
 
-Entre filas sem limite, o runner pega os jobs **em rodízio**: o mais antigo de cada fila, depois o segundo de cada uma, e assim por diante. Uma fila com 100 mil jobs não faz outra esperar por eles.
+Across queues without limits, the runner claims jobs **in rotation**: the oldest of each queue, then the second of each one, and so on. A queue with 100 thousand jobs does not make another wait for them.
 
-## Estados
+## States
 
 ```
 pending ──▶ running ──▶ completed
    ▲           │
-   └── retry ──┤ (falha retentável e ainda há tentativas: volta com run_at no futuro)
-               ├──▶ failed      (sem tentativas ou falha final: o "dead letter")
+   └── retry ──┤ (retryable failure with attempts left: goes back with run_at in the future)
+               ├──▶ failed      (no attempts left or final failure: the "dead letter")
                └──▶ cancelled   (POST /v1/jobs/{id}/cancel)
 ```
 
-- `POST /v1/jobs/{id}/cancel`: para jobs `pending` ou `running`. Um job rodando **não é interrompido** (a chamada HTTP já saiu), mas o resultado é descartado e não há retry.
-- `POST /v1/jobs/{id}/retry`: para jobs `failed` ou `cancelled`. Dá **uma tentativa a mais**, agora.
-- Fora desses estados, as duas respondem `409`.
+- `POST /v1/jobs/{id}/cancel`: for `pending` or `running` jobs. A running job **is not interrupted** (the HTTP call already went out), but the result is discarded and there is no retry.
+- `POST /v1/jobs/{id}/retry`: for `failed` or `cancelled` jobs. Gives **one more attempt**, now.
+- Outside these states, both answer `409`.
 
-## Assinatura
-
-```
-Runner-Signature: t=<unix segundos>,v1=<hex(HMAC-SHA256(segredo, "<t>.<corpo>"))>
-```
-
-Para verificar, o app:
-
-1. Lê o **corpo cru**, antes de qualquer `JSON.parse`. Reserializar muda espaços e ordem de chaves e a assinatura não bate.
-2. Separa `t` e os valores `v1` do header. Pode haver mais de um `v1` (rotação de segredo): basta um bater.
-3. Rejeita se `|agora - t| > 5 minutos`. Isso impede **replay**: uma requisição capturada deixa de valer.
-4. Calcula `HMAC-SHA256(segredo, t + "." + corpo)` e compara com **comparação de tempo constante** (`timingSafeEqual`, `hmac.Equal`).
-5. Se falhar, responde `401` e não executa nada.
-
-O segredo é por projeto: `runner project secret <slug>`.
-
-### Vetor de teste
-
-Toda implementação deve produzir exatamente isto:
+## Signature
 
 ```
-segredo: rs_test
+Runner-Signature: t=<unix seconds>,v1=<hex(HMAC-SHA256(secret, "<t>.<body>"))>
+```
+
+To verify, the app:
+
+1. Reads the **raw body**, before any `JSON.parse`. Reserializing changes whitespace and key order, and the signature does not match.
+2. Splits `t` and the `v1` values from the header. There can be more than one `v1` (secret rotation): one match is enough.
+3. Rejects if `|now - t| > 5 minutes`. This prevents **replay**: a captured request stops being valid.
+4. Computes `HMAC-SHA256(secret, t + "." + body)` and compares it with a **constant-time comparison** (`timingSafeEqual`, `hmac.Equal`).
+5. If it fails, answers `401` and runs nothing.
+
+The secret is per project: `runner project secret <slug>`.
+
+### Test vector
+
+Every implementation must produce exactly this:
+
+```
+secret:  rs_test
 t:       1733300000
-corpo:   {"hello":"world"}
+body:    {"hello":"world"}
 header:  t=1733300000,v1=9b35f37294880b680ba64870b54ef94b134dbdd7d8f14cf154d88e2992b3224e
 ```
 
@@ -195,17 +195,17 @@ header:  t=1733300000,v1=9b35f37294880b680ba64870b54ef94b134dbdd7d8f14cf154d88e2
 echo -n '1733300000.{"hello":"world"}' | openssl dgst -sha256 -hmac rs_test -hex
 ```
 
-Implementações de referência: `internal/protocol` (Go) e `scripts/receiver.ts` (TypeScript).
+Reference implementations: `internal/protocol` (Go) and `scripts/receiver.ts` (TypeScript).
 
-## Entrega pelo menos uma vez
+## At least once delivery
 
-O runner **não consegue garantir** que o job rodou uma vez só. O caso clássico: o app terminou o trabalho, mas a resposta não chegou (timeout, conexão caiu). O runner registra uma falha retentável e **manda de novo**.
+The runner **cannot guarantee** that the job ran only once. The classic case: the app finished the work, but the response did not arrive (timeout, dropped connection). The runner records a retryable failure and **sends it again**.
 
-O mesmo vale quando uma instância do runner morre ou congela no meio de um job: outra instância o reenvia depois do lease (30 s), e as duas entregas podem estar **rodando ao mesmo tempo** no app.
+The same applies when a runner instance dies or freezes in the middle of a job: another instance resends it after the lease (30 s), and the two deliveries can be **running at the same time** in the app.
 
-Por isso: **o app deve tratar `id` como chave de idempotência**, com uma garantia do banco (`UNIQUE`, lock), não só um `SELECT` antes de agir, que não protege contra duas entregas simultâneas. Antes de efeitos colaterais irreversíveis (enviar e-mail, cobrar, emitir nota), confira se aquele `id` já foi processado.
+So: **the app must treat `id` as an idempotency key**, with a guarantee from the database (`UNIQUE`, lock), not just a `SELECT` before acting, which does not protect against two simultaneous deliveries. Before irreversible side effects (sending an email, charging, issuing an invoice), check whether that `id` was already processed.
 
-Outras regras para o app:
+Other rules for the app:
 
-- Responda rápido. Trabalho longo deve terminar dentro do timeout; a fase 4 traz heartbeat para jobs longos.
-- Observe o cancelamento da requisição (`req.signal` no Bun, `r.Context()` no Go) para parar de trabalhar quando o runner desistir.
+- Answer fast. Long work must finish within the timeout; phase 4 brings heartbeat for long jobs.
+- Watch for request cancellation (`req.signal` in Bun, `r.Context()` in Go) to stop working when the runner gives up.

@@ -1,8 +1,8 @@
-# Postgres como fila
+# Postgres as a queue
 
-## A tabela `jobs`
+## The `jobs` table
 
-Tudo gira em torno de uma tabela. Esta é a versão atual, juntando as migrations 0003 e 0004:
+Everything revolves around one table. This is the current version, combining migrations 0003 and 0004:
 
 ```sql
 CREATE TABLE jobs (
@@ -24,47 +24,47 @@ CREATE TABLE jobs (
 );
 ```
 
-Campo a campo:
+Column by column:
 
-| Coluna | Para quê |
+| Column | What for |
 |---|---|
-| `id` | UUID v7: único e ordenado por criação |
-| `project_id` | De quem é o job; isola projetos |
-| `queue` | Nome da fila (`emails`, `default`...) |
-| `payload` | O JSON do cliente, opaco |
-| `state` | Em que ponto do ciclo de vida está |
-| `attempts` | Quantas vezes já foi pego |
-| `last_error` | Mensagem da última falha |
-| `worker` | Qual worker pegou o job |
-| `run_at` | A partir de quando pode rodar (fase 6) |
-| `started_at` / `finished_at` | Para medir espera e execução |
+| `id` | UUID v7: unique and ordered by creation |
+| `project_id` | Whose job it is; isolates projects |
+| `queue` | Queue name (`emails`, `default`...) |
+| `payload` | The client's JSON, opaque |
+| `state` | Where it is in its life cycle |
+| `attempts` | How many times it has been picked |
+| `last_error` | Message from the last failure |
+| `worker` | Which worker picked the job |
+| `run_at` | From when it may run (phase 6) |
+| `started_at` / `finished_at` | To measure wait and execution |
 
-## O ciclo de vida
+## The life cycle
 
-![Estados de um job. Os tracejados chegam nas fases 3 e 4.](img/states.png)
+![States of a job. The dashed ones arrive in phases 3 and 4.](img/states.png)
 
-Hoje o caminho é curto: `pending → running → completed | failed`. As setas tracejadas mostram o que vem: **retry** (fase 3) devolve um job falho à fila depois de uma espera; **lease expirado** (fase 4) devolve um job cujo worker sumiu.
+Today the path is short: `pending → running → completed | failed`. The dashed arrows show what is coming: **retry** (phase 3) puts a failed job back in the queue after a wait; **expired lease** (phase 4) puts back a job whose worker vanished.
 
-### Por que `text` + `CHECK` e não um `ENUM`
+### Why `text` + `CHECK` and not an `ENUM`
 
-O Postgres tem `ENUM`, mas alterá-lo é chato: adicionar valor tem restrições dentro de transações, e remover é quase impossível. Como estados novos vão chegar (`retrying`, `cancelled`), um `CHECK` é mais simples de evoluir.
+Postgres has `ENUM`, but changing it is a pain: adding a value has restrictions inside transactions, and removing one is nearly impossible. Since new states will arrive (`retrying`, `cancelled`), a `CHECK` is simpler to evolve.
 
-## O índice que faz a fila andar
+## The index that keeps the queue moving
 
 ```sql
 CREATE INDEX jobs_claim_idx ON jobs (run_at, id)
   WHERE state = 'pending';
 ```
 
-É um **índice parcial**: só contém as linhas onde `state = 'pending'`. Três consequências:
+It is a **partial index**: it only holds the rows where `state = 'pending'`. Three consequences:
 
-1. **Fica pequeno.** A tabela pode ter milhões de jobs concluídos; o índice continua do tamanho da fila atual.
-2. **Bate com a consulta.** A busca do worker filtra por `state = 'pending'` e ordena por `run_at, id`. O Postgres lê as primeiras entradas do índice e para.
-3. **Se mantém sozinho.** Quando um job sai de `pending`, a entrada sai do índice.
+1. **It stays small.** The table can have millions of completed jobs; the index stays the size of the current queue.
+2. **It matches the query.** The worker's lookup filters by `state = 'pending'` and orders by `run_at, id`. Postgres reads the first entries of the index and stops.
+3. **It maintains itself.** When a job leaves `pending`, its entry leaves the index.
 
-Há também `jobs_finished_idx` (para o gráfico de vazão do painel) e `jobs_project_idx` (para listar jobs de um projeto).
+There are also `jobs_finished_idx` (for the dashboard's throughput chart) and `jobs_project_idx` (to list a project's jobs).
 
-## Projetos e API keys
+## Projects and API keys
 
 ```sql
 CREATE TABLE api_keys (
@@ -77,20 +77,20 @@ CREATE TABLE api_keys (
 );
 ```
 
-A chave em texto (`rk_...`) é mostrada **uma única vez**, na criação. O banco guarda só o **SHA-256** dela. Se o banco vazar, as chaves não vazam.
+The plain-text key (`rk_...`) is shown **only once**, at creation. The database stores only its **SHA-256**. If the database leaks, the keys do not.
 
-> **Por que SHA-256 e não bcrypt?** bcrypt existe para senhas: pessoas escolhem senhas fracas, então o hash precisa ser lento para dificultar tentativas. Uma API key é aleatória, com mais de 128 bits: não há o que adivinhar. E a busca acontece a cada requisição, então precisa ser rápida e por igualdade.
+> **Why SHA-256 and not bcrypt?** bcrypt exists for passwords: people pick weak passwords, so the hash has to be slow to make guessing harder. An API key is random, with more than 128 bits: there is nothing to guess. And the lookup happens on every request, so it has to be fast and by equality.
 
-O `prefix` guarda o começo da chave (`rk_ABC123`) para um dia mostrar no painel qual chave é qual, sem revelá-la.
+The `prefix` stores the start of the key (`rk_ABC123`) so that one day the dashboard can show which key is which, without revealing it.
 
-## O schema configurável
+## The configurable schema
 
-Todas as tabelas ficam num **schema** do Postgres (padrão `runner`, configurável por `RUNNER_SCHEMA`). Schema é um "namespace" dentro do banco. Isso permite:
+All tables live in a Postgres **schema** (default `runner`, configurable through `RUNNER_SCHEMA`). A schema is a "namespace" inside the database. This allows:
 
-- usar o Postgres próprio do runner (o padrão);
-- ou dividir o Postgres de outro app, como o do Lastro, sem conflito de nomes.
+- using the runner's own Postgres (the default);
+- or sharing another app's Postgres, such as Lastro's, without name conflicts.
 
-O pool de conexões configura `search_path` para esse schema, então as queries escrevem `jobs`, e não `runner.jobs`.
+The connection pool sets `search_path` to that schema, so queries write `jobs`, not `runner.jobs`.
 
 `internal/db/db.go`
 
@@ -99,8 +99,8 @@ cfg.ConnConfig.RuntimeParams["search_path"] =
     schema
 ```
 
-Os testes aproveitam isso: cada teste cria um schema próprio (`test_<timestamp>`), roda as migrations nele e o apaga no fim. Os testes rodam em paralelo no mesmo Postgres sem um ver os dados do outro.
+The tests take advantage of this: each test creates its own schema (`test_<timestamp>`), runs the migrations in it and drops it at the end. The tests run in parallel on the same Postgres without one seeing the other's data.
 
-## Os limites conhecidos
+## The known limits
 
-Uma fila no Postgres sofre com **bloat**: cada `UPDATE` cria uma versão nova da linha e deixa a antiga para o *vacuum* limpar. Uma tabela de jobs vive de `UPDATE`. Em volume alto, isso vai exigir cuidado com `fillfactor`, autovacuum e arquivamento de jobs antigos. Fica registrado como tema de estudo futuro.
+A queue in Postgres suffers from **bloat**: each `UPDATE` creates a new version of the row and leaves the old one for *vacuum* to clean up. A jobs table lives on `UPDATE`. At high volume, this will call for care with `fillfactor`, autovacuum and archiving old jobs. It is recorded as a future study topic.

@@ -11,7 +11,7 @@ digraph G {
   queue [label="internal/queue", fillcolor="#e6e6e6"];
   config [label="internal/config"];
   db [label="internal/db", fillcolor="#e6e6e6"];
-  migrations [label="migrations\n(*.sql embutidos)"];
+  migrations [label="migrations\n(embedded *.sql)"];
   main -> {httpapi worker dashboard config db projects queue};
   httpapi -> {queue projects lab};
   worker -> queue;

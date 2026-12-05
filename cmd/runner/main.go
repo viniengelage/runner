@@ -103,7 +103,7 @@ func main() {
 	defer stop()
 
 	// Logs go to stderr, data to stdout, so `KEY=$(runner project create ...)`
-	// captures only the key (docs/notes/fase-6.md).
+	// captures only the key (docs/notes/phase-6.md).
 	logger := slog.New(slog.NewTextHandler(os.Stderr, nil))
 
 	if err := run(ctx, os.Args[1:], logger); err != nil {

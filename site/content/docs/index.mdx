@@ -1,43 +1,43 @@
 ---
-title: Introdução
-description: Jobs em segundo plano com um binário em Go e um Postgres.
+title: Introduction
+description: Background jobs with a Go binary and a Postgres.
 ---
 
-O runner executa trabalho em segundo plano para os seus apps: filas, retries com backoff, idempotência, jobs agendados, cron, limites de concorrência e de taxa, fluxos de vários passos e um painel para acompanhar tudo.
+The runner executes background work for your apps: queues, retries with backoff, idempotency, scheduled jobs, cron, concurrency and rate limits, multi-step flows and a dashboard to follow everything.
 
-É self-hosted e pequeno de propósito: **um binário e um Postgres**. Nada de Redis, broker ou serviço gerenciado.
+It is self-hosted and small on purpose: **one binary and one Postgres**. No Redis, no broker, no managed service.
 
 ```ts
 const runner = createRunner<Queues>({ url, apiKey, signingSecret });
 
-// no app que produz
+// in the app that produces
 await runner.enqueue('email.send', { to }, { idempotencyKey: `welcome:${userId}` });
 
-// no app que executa: o runner chama este endpoint
+// in the app that executes: the runner calls this endpoint
 Bun.serve({ fetch: runner.handler({ 'email.send': (p, job) => sendEmail(p) }) });
 ```
 
-## O que você ganha
+## What you get
 
 <Cards>
-  <Card title="Retries que funcionam" href="/pt/docs/guias/receber">
-    Backoff exponencial com jitter, `Retry-After`, falhas finais e um dead letter que você revê no painel.
+  <Card title="Retries that work" href="/en/docs/guides/receive">
+    Exponential backoff with jitter, `Retry-After`, final failures and a dead letter you review in the dashboard.
   </Card>
-  <Card title="Agendar para depois" href="/pt/docs/guias/agendar">
-    `runAt` para uma data, `delayMs` relativo, e cron com fuso horário, sem disparo duplicado entre instâncias.
+  <Card title="Schedule for later" href="/en/docs/guides/schedule">
+    `runAt` for a date, relative `delayMs`, and cron with time zone, with no duplicate firing across instances.
   </Card>
-  <Card title="Limites globais" href="/pt/docs/guias/limites">
-    Concorrência por fila e por chave, rate limit e rodízio entre filas, somando todas as instâncias.
+  <Card title="Global limits" href="/en/docs/guides/limits">
+    Concurrency per queue and per key, rate limit and round-robin between queues, counted across all instances.
   </Card>
-  <Card title="Fluxos duráveis" href="/pt/docs/guias/passos">
-    `step.run` e `step.sleep`: um job longo sobrevive a falhas e deploys sem refazer o que já terminou.
+  <Card title="Durable flows" href="/en/docs/guides/steps">
+    `step.run` and `step.sleep`: a long job survives failures and deploys without redoing what already finished.
   </Card>
 </Cards>
 
-## Como pensar nele
+## How to think about it
 
-O runner **não roda o seu código**. Ele guarda os jobs no Postgres e, na hora certa, faz um `POST` assinado no endpoint do seu app. O seu app executa e responde com um status HTTP. Por isso funciona com qualquer linguagem; o [SDK TypeScript](/pt/docs/guias/enfileirar) é só o primeiro cliente do [protocolo](/pt/docs/referencia/protocolo).
+The runner **does not run your code**. It stores jobs in Postgres and, at the right time, sends a signed `POST` to your app's endpoint. Your app executes and replies with an HTTP status. That is why it works with any language; the [TypeScript SDK](/en/docs/guides/enqueue) is just the first client of the [protocol](/en/docs/reference/protocol).
 
-<Callout title="Pelo menos uma vez">
-  Um job pode chegar mais de uma vez (timeout, uma instância que morre). Use o `id` do job como chave de idempotência no seu banco. Veja [Receber jobs](/pt/docs/guias/receber#idempotência).
+<Callout title="At least once">
+  A job can arrive more than once (timeout, an instance that dies). Use the job `id` as an idempotency key in your database. See [Receive jobs](/en/docs/guides/receive#idempotency).
 </Callout>

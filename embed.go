@@ -4,5 +4,5 @@ package runner
 
 import "embed"
 
-//go:embed site/content/docs docs/protocol.md
+//go:embed site/content/docs docs/protocol.md docs/protocol.pt-BR.md
 var Docs embed.FS

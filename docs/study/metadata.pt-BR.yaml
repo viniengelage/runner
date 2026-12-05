@@ -1,0 +1,9 @@
+---
+title: "runner: guia de estudo"
+subtitle: "Filas, concorrência e Postgres, construindo um job runner em Go"
+author: "Vinicios Engelage"
+lang: pt-BR
+date: "2026-12-03"
+description: "Como o runner funciona até a fase 1 e o painel temporário: plano, arquitetura, código comentado e experimentos."
+rights: "Material de estudo do projeto runner."
+---

@@ -1,48 +1,50 @@
-# Instruções para agentes
+# Instructions for agents
 
-**Integrando o runner num app?** Siga [`docs/integration.md`](docs/integration.md). Este arquivo é para quem mexe *no runner*.
+**Integrating the runner into an app?** Follow [`docs/integration.md`](docs/integration.md). This file is for working *on the runner*.
 
-## Mapa
+## Map
 
-| Caminho | O que é |
+| Path | What it is |
 |---|---|
-| `cmd/runner` | binário: `serve`, `migrate`, `health`, `project ...` |
-| `internal/queue` | jobs no Postgres: enqueue, claim (SKIP LOCKED, limites por fila e por chave, rate limit, rodízio entre filas), finish e passos com fencing (decisão 011), leases, reaper |
-| `internal/worker` | pool: claim → execute → Complete/Retry/Fail, heartbeat, retry com backoff |
-| `internal/notify` | avisos "job pronto" e "mudou": na hora no processo, `pg_notify` agrupado entre instâncias (nunca dentro da transação do job, veja `docs/notes/fase-10.md`) |
-| `internal/metrics` | `/metrics` no formato Prometheus, sem dependência |
-| `internal/dispatch` | `worker.Handler` de produção: POST assinado para o endpoint do projeto |
-| `internal/users` | contas do painel, papéis, sessões e limite de login compartilhado (decisão 010); criadas por `runner user add` |
-| `internal/schedule` | cron sem líder (row lock + idempotency key) |
-| `internal/httpapi` | API `/v1` (Bearer API key), `/api` do painel (sessão por cookie, `session.go`) e o servidor MCP em `/mcp` (`mcp.go`, decisão 012) |
-| `internal/docs`, `embed.go` | as páginas de `site/content/docs` embutidas no binário, com busca, para o MCP |
-| `internal/protocol` | contrato com os apps: envelope e assinatura. Mudou aqui, é breaking change |
-| `migrations/` | SQL embutido, aplicado em ordem. **Nunca edite uma migração já commitada**: crie outra |
-| `sdks/typescript` | SDK (cliente + handler da Fetch API), sem dependências |
-| `web/` | painel em Preact (decisão 009). `bun run build` gera `internal/dashboard/static/`, que é commitado |
-| `site/` | site de docs em pt e en (Fumadocs, export estático, `/pt` e `/en`), fora da imagem. O protocolo em pt vem de `docs/protocol.md` por include |
-| `design/` | `Runner.fig` (OpenPencil) e `design-system.md`: as telas e os tokens que o painel segue |
-| `docs/protocol.md` | contrato HTTP, fonte de verdade para SDKs |
-| `docs/decisions/`, `docs/notes/` | o porquê de cada fase e o que os laboratórios mostraram |
+| `cmd/runner` | binary: `serve`, `migrate`, `health`, `project ...` |
+| `internal/queue` | jobs in Postgres: enqueue, claim (SKIP LOCKED, per-queue and per-key limits, rate limit, round robin across queues), fenced finish and steps (decision 011), leases, reaper |
+| `internal/worker` | pool: claim → execute → Complete/Retry/Fail, heartbeat, retry with backoff |
+| `internal/notify` | "job ready" and "changed" signals: immediate in-process, batched `pg_notify` across instances (never inside the job's transaction, see `docs/notes/phase-10.md`) |
+| `internal/metrics` | `/metrics` in the Prometheus format, no dependency |
+| `internal/dispatch` | the production `worker.Handler`: signed POST to the project's endpoint |
+| `internal/users` | dashboard accounts, roles, sessions and the shared sign-in limit (decision 010); created by `runner user add` |
+| `internal/schedule` | leaderless cron (row lock + idempotency key) |
+| `internal/httpapi` | `/v1` API (Bearer API key), the dashboard's `/api` (cookie session, `session.go`) and the MCP server at `/mcp` (`mcp.go`, decision 012) |
+| `internal/docs`, `embed.go` | the `site/content/docs` pages embedded in the binary, with search, for the MCP server |
+| `internal/protocol` | the contract with apps: envelope and signature. A change here is a breaking change |
+| `migrations/` | embedded SQL, applied in order. **Never edit a committed migration**: add a new one. Old migrations cite doc paths from before the English rename; `docs/decisions/README.md` and `docs/notes/README.md` map them |
+| `sdks/typescript` | SDK (client + Fetch API handler), no dependencies |
+| `web/` | Preact dashboard (decision 009). `bun run build` writes `internal/dashboard/static/`, which is committed |
+| `site/` | docs site in English and Portuguese (Fumadocs, static export, `/en` and `/pt`), not in the image. The protocol pages include `docs/protocol.md` and `docs/protocol.pt-BR.md` |
+| `design/` | `Runner.fig` (OpenPencil) and `design-system.md`: the screens and tokens the dashboard follows |
+| `docs/protocol.md` | the HTTP contract, source of truth for SDKs |
+| `docs/decisions/`, `docs/notes/` | why each phase was built the way it was, and what the labs showed |
+| `docs/study/` | study guide (EPUB, `scripts/build-study.sh [en|pt-BR]`) |
 
-## Regras
+## Rules
 
-- Código, comentários, nomes e logs em inglês; docs em pt-BR.
-- Comentário só para o porquê ou uma restrição invisível no código, nunca para repetir o que a linha faz. Histórico de bugs vai para `docs/notes/`, não para o código.
-- Toda garantia de concorrência tem um teste que a quebra quando a proteção é desligada (veja `TestSchedulerFiresOnce`, `internal/queue/claim_test.go`). Mantenha esse padrão.
-- O runner é um produto independente (decisão 001): nada específico de um cliente no código.
-- Painel e site em pt-BR e inglês. No painel, todo texto visível passa por `tr('pt', 'en')` (`web/src/i18n.ts`), com os dois idiomas lado a lado; datas e números pelos formatadores de `format.ts`, que seguem o idioma. No site, cada página `x.mdx` tem a sua `x.en.mdx`, com os mesmos slugs.
-- Painel: tokens só do `design/design-system.md`, a cor de marca só em ação principal, item ativo, foco e link. No Preact 11, número em `style` não ganha `px`: escreva `'8px'`.
-- Mudou o protocolo? Atualize `docs/protocol.md`, `internal/protocol` e o SDK juntos, com o vetor de teste nos dois lados, e a tradução em `site/content/docs/referencia/protocolo.en.mdx`.
+- English first, Portuguese as an option. Code, comments, names, logs, file and folder names, and commit messages in English.
+- Docs: English in `x.md`, the Portuguese version in `x.pt-BR.md` next to it, with a link to each other on the first line (study chapters and the protocol files go without that line, since they are bundled or included). Change one, change the other.
+- Comments only for the why or a constraint the code cannot show, never to restate the line. Bug history goes to `docs/notes/`, not into the code.
+- Every concurrency guarantee has a test that breaks when the protection is turned off (see `TestSchedulerFiresOnce`, `internal/queue/claim_test.go`). Keep that pattern.
+- The runner is an independent product (decision 001): nothing specific to one client in the code.
+- Dashboard and site in English and Portuguese, English by default. In the dashboard every visible string goes through `tr('pt', 'en')` (`web/src/i18n.ts`), both languages side by side; dates and numbers through the formatters in `format.ts`, which follow the language. In the site each page is `x.mdx` (English) with `x.pt.mdx` (Portuguese) and `meta.json` with `meta.pt.json`, English slugs.
+- Dashboard: tokens only from `design/design-system.md`; the brand color only on the main action, the active item, focus and links. In Preact 11 a number in `style` gets no `px`: write `'8px'`.
+- Changed the protocol? Update `docs/protocol.md`, `docs/protocol.pt-BR.md`, `internal/protocol` and the SDK together, with the test vector on both sides.
 
-## Antes de dizer que funciona
+## Before saying it works
 
 ```sh
-make db                                   # Postgres de dev (porta 5434)
-gofmt -l . && go vet ./... && make test   # go test -race; precisa do banco
+make db                                   # dev Postgres (port 5434)
+gofmt -l . && go vet ./... && make test   # go test -race; needs the database
 (cd sdks/typescript && bun test && bunx tsc --noEmit)
-(cd web && bunx tsc --noEmit && bun run build --check)   # painel compilado e commitado em dia
-(cd site && bun run build)                # site de docs
+(cd web && bunx tsc --noEmit && bun run build --check)   # dashboard built and committed up to date
+(cd site && bun run build)                # docs site
 ```
 
-Para comportamento entre processos (crash, várias instâncias), use os laboratórios em `scripts/lab-*.sh`.
+For behavior across processes (crashes, several instances), use the labs in `scripts/lab-*.sh`.

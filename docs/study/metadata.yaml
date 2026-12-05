@@ -1,9 +1,9 @@
 ---
-title: "runner: guia de estudo"
-subtitle: "Filas, concorrência e Postgres, construindo um job runner em Go"
+title: "runner: study guide"
+subtitle: "Queues, concurrency and Postgres, building a job runner in Go"
 author: "Vinicios Engelage"
-lang: pt-BR
+lang: en-US
 date: "2026-12-03"
-description: "Como o runner funciona até a fase 1 e o painel temporário: plano, arquitetura, código comentado e experimentos."
-rights: "Material de estudo do projeto runner."
+description: "How the runner works up to phase 1 and the temporary dashboard: plan, architecture, annotated code and experiments."
+rights: "Study material for the runner project."
 ---

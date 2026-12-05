@@ -24,8 +24,9 @@ psql: ## open a psql shell in the runner schema
 build:
 	go build -o bin/runner ./cmd/runner
 
-study: ## build the study guide EPUB into dist/
-	scripts/build-study.sh
+study: ## build the study guide EPUBs (English and Portuguese) into dist/
+	scripts/build-study.sh en
+	scripts/build-study.sh pt-BR
 
 web: ## rebuild the dashboard into internal/dashboard/static (commit the result)
 	cd web && bun install && bun run build

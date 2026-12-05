@@ -1,27 +1,29 @@
-# 007: Leases, heartbeat, reaper e fencing token
+*[Leia em português](007-leases.pt-BR.md)*
 
-**Data:** 2026-12-04
+# 007: Leases, heartbeat, reaper and fencing token
 
-## Contexto
+**Date:** 2026-12-04
 
-Até a fase 3, um job `running` pertencia ao worker para sempre. Se o processo morria (`kill -9`, OOM, deploy que estourou o shutdown timeout, máquina que caiu), o job ficava `running` eternamente. Num deploy do Lastro, todo restart podia deixar jobs presos.
+## Context
 
-## Decisão
+Up to phase 3, a `running` job belonged to the worker forever. If the process died (`kill -9`, OOM, a deploy that exceeded the shutdown timeout, a machine that went down), the job stayed `running` forever. In a Lastro deploy, every restart could leave jobs stuck.
 
-- **Lease**: o claim grava `lease_until = now() + RUNNER_LEASE_DURATION` (30 s). O job é do worker só até lá.
-- **Heartbeat**: a cada 1/3 do lease, o worker renova os leases de todos os jobs que está rodando, num `UPDATE ... WHERE id = ANY(...)`. Três batidas por lease: perder uma ou duas (banco lento, rede) não custa o job.
-- **Reaper**: em toda instância, a cada 1/3 do lease, um `UPDATE` com `SKIP LOCKED` pega jobs `running` com lease vencido e os devolve para `pending` (ou `failed`, se não restam tentativas), gravando a tentativa como `worker lost` em `job_attempts`. Não há reaper "líder": vários reapers rodando juntos não disputam linhas.
-- **Volta sem backoff**: um worker morto não diz nada sobre a saúde do app. A tentativa conta para `max_attempts`, o que limita um job que derruba o worker (OOM) em loop.
-- **Fencing token**: `Complete`/`Retry`/`Fail` exigem `attempts = <tentativa do worker>`, além de `worker` e `state`. Um worker que volta de uma pausa não grava por cima de quem assumiu, nem quando o "outro" é ele mesmo numa tentativa nova.
-- **Heartbeat que perde o lease cancela o trabalho**: se o `UPDATE` do heartbeat não devolve um job, o contexto dele é cancelado. Vale também para jobs cancelados pela API.
+## Decision
 
-## Por quê
+- **Lease**: the claim writes `lease_until = now() + RUNNER_LEASE_DURATION` (30 s). The job belongs to the worker only until then.
+- **Heartbeat**: every 1/3 of the lease, the worker renews the leases of all jobs it is running, in an `UPDATE ... WHERE id = ANY(...)`. Three beats per lease: missing one or two (slow database, network) does not cost the job.
+- **Reaper**: on every instance, every 1/3 of the lease, an `UPDATE` with `SKIP LOCKED` takes `running` jobs with an expired lease and returns them to `pending` (or `failed`, if no attempts are left), recording the attempt as `worker lost` in `job_attempts`. There is no "leader" reaper: several reapers running together do not compete for rows.
+- **Return without backoff**: a dead worker says nothing about the app's health. The attempt counts toward `max_attempts`, which limits a job that brings the worker down (OOM) in a loop.
+- **Fencing token**: `Complete`/`Retry`/`Fail` require `attempts = <the worker's attempt>`, in addition to `worker` and `state`. A worker coming back from a pause does not write over whoever took over, not even when the "other" is itself in a new attempt.
+- **A heartbeat that loses the lease cancels the work**: if the heartbeat `UPDATE` does not return a job, its context is canceled. This also applies to jobs canceled through the API.
 
-- O runner não tem como distinguir "morreu" de "está lento". O lease transforma isso numa regra de tempo: quem não renova, perde.
-- Tudo no Postgres, com o mesmo padrão do claim (`SKIP LOCKED`, índice parcial). Nenhum coordenador ou registro de workers vivos.
+## Why
 
-## Custos
+- The runner has no way to tell "dead" from "slow". The lease turns this into a time rule: whoever does not renew, loses.
+- Everything in Postgres, with the same pattern as the claim (`SKIP LOCKED`, partial index). No coordinator or registry of live workers.
 
-- **Duplicatas**: um worker congelado por mais que o lease volta e encontra seu job rodando em outro lugar. O fencing impede que ele grave, mas não impede que o app execute duas vezes, **inclusive em paralelo**. A idempotência do app (protocolo) é o que resolve.
-- **Tempo de recuperação ≈ lease + 1/3 do lease**. Lease curto recupera rápido, mas qualquer pausa de GC ou banco lento vira duplicata; lease longo é tolerante, mas deixa jobs parados por mais tempo. 30 s é um meio-termo comum.
-- Mais escrita: um `UPDATE` por instância a cada 10 s, com todos os jobs em andamento dela.
+## Costs
+
+- **Duplicates**: a worker frozen for longer than the lease comes back and finds its job running somewhere else. Fencing prevents it from writing, but does not prevent the app from running twice, **including in parallel**. The app's idempotency (protocol) is what solves it.
+- **Recovery time ≈ lease + 1/3 of the lease**. A short lease recovers fast, but any GC pause or slow database becomes a duplicate; a long lease is tolerant, but leaves jobs stalled for longer. 30 s is a common middle ground.
+- More writes: one `UPDATE` per instance every 10 s, with all of its jobs in progress.

@@ -1,18 +1,20 @@
-# 004: Dashboard embutido no binário
+*[Leia em português](004-dashboard.pt-BR.md)*
 
-> A escolha de React + TanStack foi substituída pela [decisão 009](009-painel-preact.md) (Preact + Bun). O resto continua valendo.
+# 004: Dashboard embedded in the binary
 
-**Data:** 2026-12-02
+> The choice of React + TanStack was replaced by [decision 009](009-preact-dashboard.md) (Preact + Bun). The rest still holds.
 
-## Decisão
+**Date:** 2026-12-02
 
-- SPA em **React + Vite + TanStack (Router, Query, Table)** na pasta `web/`. O build vira arquivos estáticos que o Go embute com `go:embed` e serve no mesmo endereço da API.
-- O dashboard conversa com uma **API de gestão** (`/api/...`, autenticada por sessão), separada da **API pública** (`/v1/...`, autenticada por API key de projeto). São públicos diferentes com permissões diferentes.
-- **Tempo real** com Server-Sent Events alimentados por `LISTEN/NOTIFY` do Postgres, sem broker extra.
-- Métricas vêm de agregações no Postgres para o dashboard e de um endpoint `/metrics` no formato Prometheus para quem já tem observabilidade.
+## Decision
 
-## Por quê
+- SPA in **React + Vite + TanStack (Router, Query, Table)** in the `web/` folder. The build becomes static files that Go embeds with `go:embed` and serves at the same address as the API.
+- The dashboard talks to a **management API** (`/api/...`, authenticated by session), separate from the **public API** (`/v1/...`, authenticated by project API key). They are different audiences with different permissions.
+- **Real time** with Server-Sent Events fed by Postgres `LISTEN/NOTIFY`, with no extra broker.
+- Metrics come from aggregations in Postgres for the dashboard and from a `/metrics` endpoint in Prometheus format for those who already have observability.
 
-- Self-hosted fica simples: um binário, uma porta, sem servidor de front separado. É o modelo de Grafana, Temporal UI e River UI.
-- Stack de front que o autor já domina, para o estudo ficar no Go e na arquitetura.
-- SSE é unidirecional e passa por qualquer proxy HTTP; o dashboard só precisa receber eventos.
+## Why
+
+- Self-hosting stays simple: one binary, one port, no separate frontend server. It is the model of Grafana, Temporal UI and River UI.
+- A frontend stack the author already knows, so the study stays on Go and architecture.
+- SSE is one-way and passes through any HTTP proxy; the dashboard only needs to receive events.

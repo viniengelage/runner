@@ -93,10 +93,10 @@ func TestMCP(t *testing.T) {
 			t.Fatalf("tools %v", names)
 		}
 		text, failed := mcpCall(t, s, "search_docs", map[string]any{"query": "durable steps sleep", "lang": "en"})
-		if failed || !strings.Contains(text, "guias/passos") {
+		if failed || !strings.Contains(text, "guides/steps") {
 			t.Fatalf("search: %s", text)
 		}
-		text, failed = mcpCall(t, s, "read_doc", map[string]any{"path": "referencia/protocolo"})
+		text, failed = mcpCall(t, s, "read_doc", map[string]any{"path": "reference/protocol"})
 		if failed || !strings.Contains(text, "Runner-Signature") {
 			t.Fatalf("read_doc: %.200s", text)
 		}

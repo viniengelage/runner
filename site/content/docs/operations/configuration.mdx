@@ -1,0 +1,20 @@
+---
+title: Configuration
+description: Environment variables.
+---
+
+| Variable | Default | |
+|---|---|---|
+| `DATABASE_URL` | | Postgres 18+. Required. |
+| `RUNNER_SCHEMA` | `runner` | Schema for the tables. Lets you share an existing Postgres, or run several isolated runners in the same database. |
+| `RUNNER_HTTP_ADDR` | `:8080` | Address for the API, the dashboard and `/metrics`. |
+| `RUNNER_WORKER_CONCURRENCY` | `10` | Concurrent jobs per instance. |
+| `RUNNER_POLL_INTERVAL` | `2s` | Claim polling when the queue is empty. New jobs and retries wake the workers right away; polling covers long delays and a dropped `LISTEN`. |
+| `RUNNER_DISPATCH_TIMEOUT` | `30s` | How long to wait for the app's response, when the job does not set `timeout_ms`. |
+| `RUNNER_LEASE_DURATION` | `30s` | How long a job belongs to the worker without a heartbeat. If the instance dies, its jobs go back to the queue after this. |
+| `RUNNER_SHUTDOWN_TIMEOUT` | `30s` | How long to wait for jobs in progress on shutdown. |
+| `RUNNER_METRICS_TOKEN` | | If set, `/metrics` requires `Authorization: Bearer <token>`. |
+
+## Total concurrency
+
+Capacity is `RUNNER_WORKER_CONCURRENCY × instances`. [Queue limits](/en/docs/guides/limits) restrict within that. Each busy worker holds an open HTTP request to your app, not a database connection.

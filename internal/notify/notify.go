@@ -5,7 +5,7 @@
 // Inside one process a publish reaches every subscriber at once. Other
 // instances hear about it through Postgres NOTIFY, but never from inside a
 // job's transaction: NOTIFY takes a global lock at commit, and a trigger on
-// jobs cut enqueue throughput by 43% (docs/notes/fase-10.md). Instead each
+// jobs cut enqueue throughput by 43% (docs/notes/phase-10.md). Instead each
 // topic sends at most one pg_notify per interval, in its own tiny transaction.
 package notify
 
