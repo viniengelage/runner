@@ -1,4 +1,4 @@
-import { usePoll, type Job, type Overview, type QueueStat } from '../api.ts';
+import { canChange, usePoll, type Job, type Overview, type QueueStat } from '../api.ts';
 import { ago, duration, n, n1, pct, rateLabel, shortId, when } from '../format.ts';
 import { go, param, setParams } from '../router.ts';
 import { byProject, project } from '../state.ts';
@@ -152,7 +152,7 @@ export function JobRow({ job: j }: { job: Job }) {
       <span class="t-cap" style={{ width: '56px' }}>{took}</span>
       <span class="t-cap" style={{ width: '84px' }}>{at}</span>
       <span style={{ width: '92px', textAlign: 'right' }}>
-        {j.state === 'failed' && <span class="link">Tentar de novo</span>}
+        {canChange.value && j.state === 'failed' && <span class="link">Tentar de novo</span>}
       </span>
     </div>
   );

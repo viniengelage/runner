@@ -73,7 +73,9 @@ export function Shell({ children }: { children: ComponentChildren }) {
                 <span class="fg ellipsis" style={{ fontWeight: 500 }}>
                   {me.value.name}
                 </span>
-                <span class="t-cap ellipsis">{me.value.email}</span>
+                <span class="t-cap ellipsis" title={me.value.email}>
+                  {me.value.role === 'viewer' ? `Só leitura · ${me.value.email}` : me.value.email}
+                </span>
               </div>
               <button class="icon-btn" aria-label="Sair" title="Sair" onClick={signOut}>
                 <Icon name="log-out" />

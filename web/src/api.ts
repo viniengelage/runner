@@ -1,4 +1,4 @@
-import { signal } from '@preact/signals';
+import { computed, signal } from '@preact/signals';
 import { useEffect } from 'preact/hooks';
 import { useSignal, type Signal } from '@preact/signals';
 
@@ -82,10 +82,14 @@ export interface User {
   id: string;
   email: string;
   name: string;
+  role: 'viewer' | 'operator';
 }
 
 /** The signed-in user: undefined while checking, null when signed out. */
 export const me = signal<User | null | undefined>(undefined);
+
+/** Viewers see everything; only operators get the buttons that change things (the API refuses them too). */
+export const canChange = computed(() => me.value?.role === 'operator');
 
 /** When the API last answered, and whether the latest call failed. Drives the live pill. */
 export const conn = signal<{ lastOk: Date | null; failing: boolean }>({ lastOk: null, failing: false });

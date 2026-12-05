@@ -79,6 +79,8 @@ Em `http://localhost:8080/`: visão geral, jobs (com o histórico de tentativas 
 
 ```sh
 runner user add ana@empresa.com "Ana Souza"     # no Docker: docker compose exec runner runner user add ...
+runner user add bia@empresa.com --role viewer   # só leitura: vê tudo, não muda nada
+runner user role bia@empresa.com operator       # operador: tenta de novo, cancela, muda limites
 runner user password ana@empresa.com            # nova senha; encerra as sessões abertas
 runner user list
 runner user remove ana@empresa.com

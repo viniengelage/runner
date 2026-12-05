@@ -1,5 +1,5 @@
 import { useSignal } from '@preact/signals';
-import { api, usePoll, type Attempt, type Job, type Overview } from '../api.ts';
+import { api, canChange, usePoll, type Attempt, type Job, type Overview } from '../api.ts';
 import { ago, duration, n, stamp } from '../format.ts';
 import { param, setParams } from '../router.ts';
 import { byProject } from '../state.ts';
@@ -212,13 +212,13 @@ export function JobSheet() {
           <button class="btn" onClick={() => navigator.clipboard?.writeText(j.id)}>
             Copiar id
           </button>
-          {(j.state === 'failed' || j.state === 'cancelled') && (
+          {canChange.value && (j.state === 'failed' || j.state === 'cancelled') && (
             <button class="btn primary" disabled={busy.value} onClick={() => act('retry')}>
               <Icon name="history" />
               Tentar de novo
             </button>
           )}
-          {(j.state === 'pending' || j.state === 'running') && (
+          {canChange.value && (j.state === 'pending' || j.state === 'running') && (
             <button class="btn" disabled={busy.value} onClick={() => act('cancel')}>
               Cancelar job
             </button>

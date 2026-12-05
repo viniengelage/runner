@@ -12,7 +12,7 @@
 | `internal/notify` | avisos "job pronto" e "mudou": na hora no processo, `pg_notify` agrupado entre instâncias (nunca dentro da transação do job, veja `docs/notes/fase-10.md`) |
 | `internal/metrics` | `/metrics` no formato Prometheus, sem dependência |
 | `internal/dispatch` | `worker.Handler` de produção: POST assinado para o endpoint do projeto |
-| `internal/users` | contas do painel e sessões (decisão 010); criadas por `runner user add` |
+| `internal/users` | contas do painel, papéis, sessões e limite de login compartilhado (decisão 010); criadas por `runner user add` |
 | `internal/schedule` | cron sem líder (row lock + idempotency key) |
 | `internal/httpapi` | API `/v1` (Bearer API key) e `/api` do painel (sessão por cookie, `session.go`) |
 | `internal/protocol` | contrato com os apps: envelope e assinatura. Mudou aqui, é breaking change |

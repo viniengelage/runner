@@ -23,7 +23,7 @@ import (
 // (POST /api/auth/login); CrossOriginProtection refuses state-changing
 // requests that a browser says came from another site.
 func registerManage(mux *http.ServeMux, d Deps) {
-	m := &manage{Deps: d, attempts: newAttempts()}
+	m := &manage{Deps: d}
 	cop := http.NewCrossOriginProtection()
 	mux.Handle("POST /api/auth/login", cop.Handler(http.HandlerFunc(m.login)))
 	mux.Handle("POST /api/auth/logout", cop.Handler(http.HandlerFunc(m.logout)))
@@ -56,7 +56,6 @@ func registerManage(mux *http.ServeMux, d Deps) {
 type manage struct {
 	Deps
 	labRunning sync.Mutex
-	attempts   *attempts
 }
 
 func (m *manage) overview(w http.ResponseWriter, r *http.Request) {

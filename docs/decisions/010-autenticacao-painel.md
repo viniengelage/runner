@@ -1,6 +1,6 @@
 # 010: Autenticação do painel, feita em Go e sem dependências
 
-**Data:** 2026-12-04 · Fase 11, reduzida: login, sessão e auditoria. Sem papéis e sem times.
+**Data:** 2026-12-04 · Fase 11: login, sessão e auditoria; papéis e bloqueio compartilhado na atualização do fim. Sem times.
 
 ## Decisão
 
@@ -18,8 +18,15 @@ Better Auth é TypeScript e roda dentro de um servidor Node ou Bun. Usá-la exig
 
 ## Consequências
 
-- **O bloqueio de tentativas fica em memória**, então cada instância conta as suas. Com 3 instâncias, são até 30 tentativas a cada 15 minutos. Com 55 ms por tentativa, ainda é lento demais para adivinhar uma senha de 12 caracteres ou mais.
+- ~~**O bloqueio de tentativas fica em memória**~~ (resolvido na atualização abaixo), então cada instância conta as suas. Com 3 instâncias, são até 30 tentativas a cada 15 minutos. Com 55 ms por tentativa, ainda é lento demais para adivinhar uma senha de 12 caracteres ou mais.
 - **Quem pode bloquear um e-mail** é qualquer um que saiba qual é. O efeito é 15 minutos sem conseguir entrar, sem vazar nada. Para uma ferramenta interna, esse custo é aceitável.
-- **Todo usuário pode tudo** no painel. Papéis (só leitura × operador) ficam para quando houver mais de um time.
+- ~~**Todo usuário pode tudo** no painel.~~ (resolvido na atualização abaixo) Papéis (só leitura × operador) ficam para quando houver mais de um time.
 - **O `lab.html` também exige sessão:** entre pelo painel primeiro e abra `/lab.html` em seguida.
 - **Em testes** o PBKDF2 usa 1.000 iterações (`testing.Testing()`). Com o `-race`, cada hash levaria mais de um segundo.
+
+## Atualização: papéis e bloqueio compartilhado (migração 0014)
+
+As duas consequências marcadas acima como provisórias foram resolvidas:
+
+- **Papéis:** `viewer` vê tudo e não muda nada; `operator` também tenta de novo, cancela e altera limites. Fica no próprio usuário (`runner user add ... --role viewer`, `runner user role <e-mail> viewer|operator`), e quem já existia virou `operator`. A regra fica num lugar só, o `requireSession`: qualquer método que não seja `GET` em `/api` exige operador (`403 forbidden`). O painel esconde os botões de quem é viewer, mas é a API que decide. Uma troca de papel vale já no próximo pedido, porque a sessão não guarda papel próprio. Times (usuário por projeto) continuam fora: com um dono só, não fazem falta.
+- **Bloqueio no Postgres** (`login_attempts`): agora conta *tentativas reservadas antes* de conferir a senha, num único `INSERT ... ON CONFLICT ... RETURNING`. Contar a falha depois deixava pedidos paralelos passarem todos pelo "menos de 10?" antes de qualquer um ser contado: com 40 senhas erradas ao mesmo tempo, o jeito ingênuo conferiu as 40 e o atual confere exatamente 10 (`TestAttemptsCannotBeRaced`). Com várias instâncias, o limite continua sendo 10 por e-mail, não 10 por instância (`TestLoginLimit` alterna entre dois servidores). Um login certo zera a contagem. Janelas vencidas são apagadas quando uma janela nova começa.

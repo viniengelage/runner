@@ -8,7 +8,6 @@ import (
 	"net/http/httptest"
 	"strings"
 	"testing"
-	"time"
 
 	"github.com/jackc/pgx/v5/pgxpool"
 
@@ -19,15 +18,19 @@ import (
 
 const testPassword = "correct horse battery"
 
-// signedIn creates a user and returns a client holding its session cookie.
+// signedIn creates an operator and returns a client holding its session cookie.
 func signedIn(t *testing.T, base string, pool *pgxpool.Pool) *http.Client {
+	return signedInAs(t, base, pool, "Ana@Example.com", users.Operator)
+}
+
+func signedInAs(t *testing.T, base string, pool *pgxpool.Pool, email, role string) *http.Client {
 	t.Helper()
-	if _, err := users.Create(t.Context(), pool, "ana@example.com", "Ana", testPassword); err != nil {
+	if _, err := users.Create(t.Context(), pool, email, "", role, testPassword); err != nil {
 		t.Fatal(err)
 	}
 	jar, _ := cookiejar.New(nil)
 	c := &http.Client{Jar: jar}
-	if s := post(t, c, base+"/api/auth/login", `{"email":"Ana@Example.com","password":"`+testPassword+`"}`, nil); s != 200 {
+	if s := post(t, c, base+"/api/auth/login", `{"email":"`+email+`","password":"`+testPassword+`"}`, nil); s != 200 {
 		t.Fatalf("sign in: %d", s)
 	}
 	return c
@@ -138,37 +141,51 @@ func TestSessionEnds(t *testing.T) {
 
 func TestLoginLimit(t *testing.T) {
 	srv, pool := newDashboardServer(t)
-	if _, err := users.Create(t.Context(), pool, "ana@example.com", "", testPassword); err != nil {
+	if _, err := users.Create(t.Context(), pool, "ana@example.com", "", users.Operator, testPassword); err != nil {
 		t.Fatal(err)
 	}
+	// A second instance on the same database: the limit is shared.
+	other := httptest.NewServer(NewHandler(Deps{Pool: pool, Store: queue.NewStore(pool), Logger: slog.New(slog.NewTextHandler(io.Discard, nil))}))
+	t.Cleanup(other.Close)
 	c := &http.Client{}
-	login := func(pw string) int {
-		return post(t, c, srv.URL+"/api/auth/login", `{"email":"ana@example.com","password":"`+pw+`"}`, nil)
+	login := func(base, pw string) int {
+		return post(t, c, base+"/api/auth/login", `{"email":"ana@example.com","password":"`+pw+`"}`, nil)
 	}
-	for i := range maxFails {
-		if s := login("wrong password " + string(rune('a'+i))); s != 401 {
+	for i := range users.MaxAttempts {
+		base := []string{srv.URL, other.URL}[i%2]
+		if s := login(base, "wrong password "+string(rune('a'+i))); s != 401 {
 			t.Fatalf("attempt %d: %d, want 401", i+1, s)
 		}
 	}
-	// Locked now, even with the right password: otherwise the lock would
-	// tell a guesser which attempt was right.
-	if s := login(testPassword); s != 429 {
-		t.Errorf("after %d wrong attempts: %d, want 429", maxFails, s)
+	// Locked now on both instances, even with the right password: otherwise
+	// the lock would tell a guesser which attempt was right.
+	for _, base := range []string{srv.URL, other.URL} {
+		if s := login(base, testPassword); s != 429 {
+			t.Errorf("after %d wrong attempts: %d, want 429", users.MaxAttempts, s)
+		}
 	}
 }
 
-func TestAttemptsWindow(t *testing.T) {
-	now := time.Now()
-	a := newAttempts()
-	a.now = func() time.Time { return now }
-	for range maxFails {
-		a.fail("x")
+// A viewer reads everything and changes nothing.
+func TestViewerCannotChange(t *testing.T) {
+	srv, pool := newDashboardServer(t)
+	c := signedInAs(t, srv.URL, pool, "vera@example.com", users.Viewer)
+	for _, path := range []string{"/api/auth/me", "/api/overview", "/api/queues", "/api/jobs"} {
+		if s := status(t, c, srv.URL+path); s != 200 {
+			t.Errorf("GET %s: %d, want 200", path, s)
+		}
 	}
-	if a.blocked("x") <= 0 || a.blocked("y") != 0 {
-		t.Fatal("x should be blocked and y not")
+	for _, path := range []string{"/api/jobs/batch", "/api/jobs/purge", "/api/projects"} {
+		if s := post(t, c, srv.URL+path, `{}`, nil); s != 403 {
+			t.Errorf("POST %s: %d, want 403", path, s)
+		}
 	}
-	now = now.Add(failWindow + time.Second)
-	if a.blocked("x") != 0 {
-		t.Error("still blocked after the window")
+	req, _ := http.NewRequest("PUT", srv.URL+"/api/projects/x/queues/q", strings.NewReader(`{"concurrency":1}`))
+	if resp, err := c.Do(req); err != nil || resp.StatusCode != 403 {
+		t.Errorf("PUT queue limit as viewer: %v %v, want 403", resp.StatusCode, err)
+	}
+	// Signing out is not a change to the runner: a viewer can do it.
+	if s := post(t, c, srv.URL+"/api/auth/logout", ``, nil); s != 204 {
+		t.Errorf("logout: %d, want 204", s)
 	}
 }

@@ -43,9 +43,12 @@ commands:
   project endpoint <slug> <url> set where the project's jobs are POSTed
                                (an http(s) URL, simulate:// or "" to unset)
   project secret <slug>        print the secret the app uses to verify requests
-  user add <email> [name] [--password-stdin]
-                               create a dashboard user; without --password-stdin
-                               a password is generated and printed
+  user add <email> [name] [--role viewer|operator] [--password-stdin]
+                               create a dashboard user (operator by default);
+                               without --password-stdin a password is
+                               generated and printed
+  user role <email> viewer|operator
+                               viewers see everything and change nothing
   user password <email> [--password-stdin]
                                set a new password and sign the user out everywhere
   user remove <email>          delete a dashboard user
@@ -211,7 +214,7 @@ func project(ctx context.Context, cfg config.Config, args []string, logger *slog
 
 func user(ctx context.Context, cfg config.Config, args []string, logger *slog.Logger) error {
 	if len(args) == 0 {
-		return fmt.Errorf("usage: runner user add|password|remove|list ...")
+		return fmt.Errorf("usage: runner user add|password|role|remove|list ...")
 	}
 	if err := db.Migrate(ctx, cfg.DatabaseURL, cfg.Schema, logger); err != nil {
 		return err
@@ -223,6 +226,10 @@ func user(ctx context.Context, cfg config.Config, args []string, logger *slog.Lo
 	defer pool.Close()
 
 	cmd, rest := args[0], args[1:]
+	role, rest := takeFlag(rest, "--role")
+	if role == "" {
+		role = users.Operator
+	}
 	fromStdin := false
 	if i := slices.Index(rest, "--password-stdin"); i >= 0 {
 		fromStdin = true
@@ -244,7 +251,7 @@ func user(ctx context.Context, cfg config.Config, args []string, logger *slog.Lo
 	switch cmd {
 	case "add":
 		if len(rest) < 1 || len(rest) > 2 {
-			return fmt.Errorf("usage: runner user add <email> [name] [--password-stdin]")
+			return fmt.Errorf("usage: runner user add <email> [name] [--role viewer|operator] [--password-stdin]")
 		}
 		name := ""
 		if len(rest) == 2 {
@@ -254,15 +261,28 @@ func user(ctx context.Context, cfg config.Config, args []string, logger *slog.Lo
 		if _, err := users.NormalizeEmail(rest[0]); err != nil {
 			return err
 		}
+		if role != users.Viewer && role != users.Operator {
+			return users.ErrBadRole
+		}
 		pw, err := password()
 		if err != nil {
 			return err
 		}
-		u, err := users.Create(ctx, pool, rest[0], name, pw)
+		u, err := users.Create(ctx, pool, rest[0], name, role, pw)
 		if err != nil {
 			return err
 		}
-		fmt.Fprintf(os.Stderr, "user %s created; they can sign in to the dashboard now\n", u.Email)
+		fmt.Fprintf(os.Stderr, "user %s (%s) created; they can sign in to the dashboard now\n", u.Email, u.Role)
+		return nil
+
+	case "role":
+		if len(rest) != 2 {
+			return fmt.Errorf("usage: runner user role <email> viewer|operator")
+		}
+		if err := users.SetRole(ctx, pool, rest[0], rest[1]); err != nil {
+			return err
+		}
+		fmt.Fprintf(os.Stderr, "%s is now %s\n", rest[0], rest[1])
 		return nil
 
 	case "password":
@@ -302,7 +322,7 @@ func user(ctx context.Context, cfg config.Config, args []string, logger *slog.Lo
 			if u.LastLoginAt != nil {
 				last = "last sign-in " + u.LastLoginAt.Local().Format("2006-01-02 15:04")
 			}
-			fmt.Printf("%s\t%s\t%s\n", u.Email, u.Name, last)
+			fmt.Printf("%s\t%s\t%s\t%s\n", u.Email, u.Name, u.Role, last)
 		}
 		if len(list) == 0 {
 			fmt.Fprintln(os.Stderr, "no users yet: runner user add <email>")

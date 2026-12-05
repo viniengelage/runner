@@ -1,5 +1,5 @@
 import { useSignal } from '@preact/signals';
-import { api, usePoll, type QueueStat } from '../api.ts';
+import { api, canChange, usePoll, type QueueStat } from '../api.ts';
 import { n, rateLabel } from '../format.ts';
 import { byProject } from '../state.ts';
 import { Icon, OfflineBanner, Pill, Skel } from '../ui.tsx';
@@ -75,9 +75,11 @@ export function QueuesPage() {
                     {q.rate_limit !== null && <span class="t-cap">{rateLabel(q.rate_limit, q.rate_period_ms!)}</span>}
                   </div>
                   <span style={{ width: '56px', textAlign: 'right' }}>
-                    <button class="link" onClick={() => (editing.value = q)}>
-                      Alterar
-                    </button>
+                    {canChange.value && (
+                      <button class="link" onClick={() => (editing.value = q)}>
+                        Alterar
+                      </button>
+                    )}
                   </span>
                 </div>
               );

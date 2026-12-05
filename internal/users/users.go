@@ -27,6 +27,7 @@ type User struct {
 	ID          string     `json:"id"`
 	Email       string     `json:"email"`
 	Name        string     `json:"name"`
+	Role        string     `json:"role"`
 	CreatedAt   time.Time  `json:"created_at"`
 	LastLoginAt *time.Time `json:"last_login_at"`
 }
@@ -36,7 +37,22 @@ var (
 	ErrExists         = errors.New("a user with this email already exists")
 	ErrBadCredentials = errors.New("wrong email or password")
 	ErrNoSession      = errors.New("no valid session")
+	ErrBadRole        = errors.New(`role must be "viewer" or "operator"`)
 )
+
+// Roles. A viewer sees everything and changes nothing; an operator can also
+// retry and cancel jobs and change queue limits.
+const (
+	Viewer   = "viewer"
+	Operator = "operator"
+)
+
+func validRole(r string) error {
+	if r != Viewer && r != Operator {
+		return ErrBadRole
+	}
+	return nil
+}
 
 const (
 	// A session ends after IdleTimeout without requests, and in any case
@@ -110,20 +126,23 @@ func checkPassword(encoded, pw string) bool {
 // accounts exist.
 var dummyHash = sync.OnceValue(func() string { return hashPassword(GeneratePassword()) })
 
-const columns = `id, email, name, created_at, last_login_at`
+const columns = `id, email, name, role, created_at, last_login_at`
 
 func scan(row pgx.Row) (User, error) {
 	var u User
-	err := row.Scan(&u.ID, &u.Email, &u.Name, &u.CreatedAt, &u.LastLoginAt)
+	err := row.Scan(&u.ID, &u.Email, &u.Name, &u.Role, &u.CreatedAt, &u.LastLoginAt)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return User{}, ErrNotFound
 	}
 	return u, err
 }
 
-func Create(ctx context.Context, pool *pgxpool.Pool, email, name, password string) (User, error) {
+func Create(ctx context.Context, pool *pgxpool.Pool, email, name, role, password string) (User, error) {
 	email, err := NormalizeEmail(email)
 	if err != nil {
+		return User{}, err
+	}
+	if err := validRole(role); err != nil {
 		return User{}, err
 	}
 	if err := validPassword(password); err != nil {
@@ -133,8 +152,8 @@ func Create(ctx context.Context, pool *pgxpool.Pool, email, name, password strin
 		name = email[:strings.IndexByte(email, '@')]
 	}
 	u, err := scan(pool.QueryRow(ctx,
-		`INSERT INTO users (email, name, password_hash) VALUES ($1, $2, $3) RETURNING `+columns,
-		email, name, hashPassword(password)))
+		`INSERT INTO users (email, name, role, password_hash) VALUES ($1, $2, $3, $4) RETURNING `+columns,
+		email, name, role, hashPassword(password)))
 	var pgErr *pgconn.PgError
 	if errors.As(err, &pgErr) && pgErr.Code == "23505" {
 		return User{}, ErrExists
@@ -174,6 +193,20 @@ func SetPassword(ctx context.Context, pool *pgxpool.Pool, email, password string
 	})
 }
 
+// SetRole changes what the user may do. It takes effect on their next
+// request: sessions carry no role of their own.
+func SetRole(ctx context.Context, pool *pgxpool.Pool, email, role string) error {
+	if err := validRole(role); err != nil {
+		return err
+	}
+	email, _ = NormalizeEmail(email)
+	tag, err := pool.Exec(ctx, `UPDATE users SET role = $2 WHERE email = $1`, email, role)
+	if err == nil && tag.RowsAffected() == 0 {
+		return ErrNotFound
+	}
+	return err
+}
+
 // Delete removes the user; their sessions go with them (ON DELETE CASCADE).
 func Delete(ctx context.Context, pool *pgxpool.Pool, email string) error {
 	email, _ = NormalizeEmail(email)
@@ -200,7 +233,7 @@ func Login(ctx context.Context, pool *pgxpool.Pool, email, password string) (Use
 	var u User
 	var hash string
 	err = pool.QueryRow(ctx, `SELECT `+columns+`, password_hash FROM users WHERE email = $1`, email).
-		Scan(&u.ID, &u.Email, &u.Name, &u.CreatedAt, &u.LastLoginAt, &hash)
+		Scan(&u.ID, &u.Email, &u.Name, &u.Role, &u.CreatedAt, &u.LastLoginAt, &hash)
 	if errors.Is(err, pgx.ErrNoRows) {
 		checkPassword(dummyHash(), password)
 		return User{}, "", ErrBadCredentials
@@ -242,10 +275,10 @@ func ForSession(ctx context.Context, pool *pgxpool.Pool, token string) (User, er
 	var u User
 	var lastSeen time.Time
 	err := pool.QueryRow(ctx, `
-		SELECT u.id, u.email, u.name, u.created_at, u.last_login_at, s.last_seen_at
+		SELECT u.id, u.email, u.name, u.role, u.created_at, u.last_login_at, s.last_seen_at
 		FROM sessions s JOIN users u ON u.id = s.user_id
 		WHERE s.token_hash = $1 AND s.expires_at > now()`, tokenHash(token)).
-		Scan(&u.ID, &u.Email, &u.Name, &u.CreatedAt, &u.LastLoginAt, &lastSeen)
+		Scan(&u.ID, &u.Email, &u.Name, &u.Role, &u.CreatedAt, &u.LastLoginAt, &lastSeen)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return User{}, ErrNoSession
 	}
@@ -263,5 +296,47 @@ func ForSession(ctx context.Context, pool *pgxpool.Pool, token string) (User, er
 
 func Logout(ctx context.Context, pool *pgxpool.Pool, token string) error {
 	_, err := pool.Exec(ctx, `DELETE FROM sessions WHERE token_hash = $1`, tokenHash(token))
+	return err
+}
+
+// Sign-in limit: at most MaxAttempts password checks per email within
+// AttemptWindow, counted in Postgres so every instance shares it.
+const (
+	MaxAttempts   = 10
+	AttemptWindow = 15 * time.Minute
+)
+
+// Attempt reserves one password check for key (the normalized email) and
+// returns how long to wait if the limit is spent. The reservation comes
+// before the check, in one statement: counting failures afterwards would let
+// parallel guesses all pass the "fewer than 10?" test before any of them is
+// counted (TestAttemptsCannotBeRaced). A successful sign-in calls
+// ClearAttempts.
+func Attempt(ctx context.Context, pool *pgxpool.Pool, key string) (time.Duration, error) {
+	var count int
+	var leftSecs float64
+	err := pool.QueryRow(ctx, `
+		INSERT INTO login_attempts AS a (key, count, since) VALUES ($1, 1, now())
+		ON CONFLICT (key) DO UPDATE SET
+			count = CASE WHEN a.since <= now() - make_interval(secs => $2) THEN 1 ELSE a.count + 1 END,
+			since = CASE WHEN a.since <= now() - make_interval(secs => $2) THEN now() ELSE a.since END
+		RETURNING count, extract(epoch FROM since + make_interval(secs => $2) - now())`,
+		key, AttemptWindow.Seconds()).Scan(&count, &leftSecs)
+	if err != nil {
+		return 0, err
+	}
+	if count == 1 {
+		// A new window: sweep the expired ones, so guessing addresses does
+		// not grow the table without bound.
+		_, err = pool.Exec(ctx, `DELETE FROM login_attempts WHERE since <= now() - make_interval(secs => $1)`, AttemptWindow.Seconds())
+	}
+	if count > MaxAttempts {
+		return max(time.Second, time.Duration(leftSecs*float64(time.Second))), err
+	}
+	return 0, err
+}
+
+func ClearAttempts(ctx context.Context, pool *pgxpool.Pool, key string) error {
+	_, err := pool.Exec(ctx, `DELETE FROM login_attempts WHERE key = $1`, key)
 	return err
 }

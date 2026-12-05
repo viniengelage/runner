@@ -15,7 +15,7 @@ Cada fase entrega algo que funciona e tem um tema de estudo. Em toda fase há um
 | 8 | SDK TypeScript (`sdks/typescript`) e app de exemplo | Design de SDK, tipos ponta a ponta | ✅ (sem publicação no npm) |
 | 9 | Dashboard: projetos, filas, runs, payloads, retry manual | API de gestão, SPA embutida no binário | ✅ (Preact, decisão 009) |
 | 10 | Tempo real e métricas: runs ao vivo, throughput, latência, `/metrics` | LISTEN/NOTIFY → SSE, agregação | ✅ (sem percentis no painel) |
-| 11 | Auth do dashboard e times | Sessões, papéis | ✅ (login e sessão, sem papéis; decisão 010) |
+| 11 | Auth do dashboard e times | Sessões, papéis | ✅ (login, sessão, papéis viewer/operator; sem times; decisão 010) |
 | 12 | Workflows com steps e checkpoint | Durable execution | |
 | 13 | Site de docs e release (imagem Docker, binários) | Distribuição open source | |
 
