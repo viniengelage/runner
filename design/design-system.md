@@ -44,10 +44,23 @@ O info é azul-petróleo para não se confundir com o roxo da marca.
 | Tela | Export |
 |---|---|
 | Visão geral (claro e escuro) | `exports/01-visao-geral.png`, `exports/01-visao-geral-escuro.png` |
+| Visão geral · primeiro uso (vazio, com os 3 passos de integração) | `exports/01-visao-geral-primeiro-uso.png` |
+| Visão geral · carregando (esqueletos na forma do conteúdo) | `exports/01-visao-geral-carregando.png` |
+| Visão geral · sem conexão com a API (dados parados, pílula "Reconectando…") | `exports/01-visao-geral-sem-conexao.png` |
 | Jobs com a folha de um job que falhou | `exports/02-jobs-detalhe.png` |
+| Filas: ocupação do limite, fila, retry, falhas e "Alterar" | `exports/03-filas.png` |
+| Agendamentos: só leitura (o app declara pelo SDK), próximo e último disparo | `exports/03-agendamentos.png` |
+
+### Decisões desta rodada
+
+- **Agendamentos é só leitura.** Quem declara é o app (`syncSchedules`). Editar pelo painel criaria duas fontes da verdade, e o próximo sync do app desfaria a mudança.
+- **O limite da fila pode ser alterado pelo painel** ("Alterar"), porque o runner aceita `PUT /v1/queues/{name}` de qualquer lado e a última escrita vale. A nota abaixo da tabela avisa isso.
+- **A pílula do topo mostra a conexão:** "Ao vivo" (positivo), "Conectando…" (neutro) e "Reconectando…" (atenção). Sem conexão, os números ficam parados e um aviso diz desde quando.
 
 ## Ainda falta
 
-- Estados: carregando, vazio (nenhum job ainda), erro (sem conexão com a API).
-- `03 · Filas e agendamentos`: lista de filas com limite editável e lista de schedules com próximo disparo.
+- A folha de "Alterar limite" (sem limite / no máximo N) e a de um agendamento.
+- Projetos: criar, mostrar a API key uma única vez, endpoint e secret.
+- Estados vazios de Jobs, Filas e Agendamentos (só a visão geral tem).
 - Componentes em `00 · Componentes` (pílula, item de menu, linha de tabela, folha), para as telas usarem instâncias.
+- No canvas, a SN Pro desenha `=>` como a ligadura `⇒` nos blocos de código. No código do painel, use `font-variant-ligatures: none` nos blocos de código.
