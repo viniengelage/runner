@@ -10,6 +10,15 @@
     "cron"
   ],
   "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/viniengelage/runner.git",
+    "directory": "sdks/typescript"
+  },
+  "homepage": "https://github.com/viniengelage/runner/tree/main/sdks/typescript#readme",
+  "bugs": {
+    "url": "https://github.com/viniengelage/runner/issues"
+  },
   "type": "module",
   "main": "./dist/index.js",
   "types": "./dist/index.d.ts",
