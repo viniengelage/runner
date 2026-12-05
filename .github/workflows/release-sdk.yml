@@ -1,0 +1,35 @@
+# A tag sdk-v* publishes runner-sdk to npm. No token is stored: npm trusts this
+# workflow by name (Trusted Publishing, OIDC), so renaming this file means
+# updating the package's trusted publisher on npmjs.com (docs/release.md).
+name: release-sdk
+
+on:
+  push:
+    tags: ["sdk-v*"]
+
+permissions:
+  contents: read
+  id-token: write
+
+jobs:
+  npm:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: sdks/typescript
+    steps:
+      - uses: actions/checkout@v4
+      - uses: oven-sh/setup-bun@v2
+      # Trusted Publishing needs npm 11.5.1 or newer, which ships with Node 24.
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          registry-url: https://registry.npmjs.org
+      - name: tag matches package.json
+        run: |
+          version=$(node -p "require('./package.json').version")
+          test "sdk-v$version" = "$GITHUB_REF_NAME" || {
+            echo "tag $GITHUB_REF_NAME does not match package.json version $version"; exit 1; }
+      - run: bun install --frozen-lockfile
+      # prepublishOnly runs the type check, the tests and the build.
+      - run: npm publish

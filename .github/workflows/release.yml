@@ -1,5 +1,5 @@
 # A tag v* publishes the binaries on a GitHub release and the image on GHCR.
-# The npm package is published by hand (docs/release.md).
+# The npm package has its own tag, sdk-v* (release-sdk.yml).
 name: release
 
 on:
