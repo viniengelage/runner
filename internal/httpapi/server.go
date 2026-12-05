@@ -2,12 +2,16 @@ package httpapi
 
 import (
 	"context"
+	"crypto/subtle"
 	"errors"
 	"log/slog"
 	"net/http"
+	"strings"
 	"time"
 
 	"github.com/jackc/pgx/v5/pgxpool"
+	"github.com/viniengelage/runner/internal/metrics"
+	"github.com/viniengelage/runner/internal/notify"
 	"github.com/viniengelage/runner/internal/queue"
 	"github.com/viniengelage/runner/internal/schedule"
 )
@@ -21,11 +25,23 @@ type Deps struct {
 	WorkerID    string
 	Concurrency int
 	Dashboard   http.Handler
+	// Hub feeds the dashboard's event stream; without it the dashboard polls.
+	Hub *notify.Hub
+	// Stop closes when the server begins shutting down, ending open event
+	// streams so the graceful shutdown does not wait on them.
+	Stop <-chan struct{}
+
+	// Metrics and Gauges are served at /metrics. With MetricsToken set, the
+	// scraper must send it as a Bearer token.
+	Metrics      *metrics.Jobs
+	Gauges       []metrics.Gauge
+	MetricsToken string
 }
 
 func NewHandler(d Deps) http.Handler {
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /health", health(d.Pool))
+	mux.HandleFunc("GET /metrics", serveMetrics(d))
 
 	auth := requireAPIKey(d.Pool, d.Logger)
 	mux.Handle("POST /v1/jobs", auth(enqueueJob(d.Store, d.Logger)))
@@ -89,5 +105,25 @@ func health(pool *pgxpool.Pool) http.HandlerFunc {
 			return
 		}
 		writeJSON(w, http.StatusOK, map[string]string{"status": "ok"})
+	}
+}
+
+func serveMetrics(d Deps) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		if d.MetricsToken != "" {
+			got, _ := strings.CutPrefix(r.Header.Get("Authorization"), "Bearer ")
+			if subtle.ConstantTimeCompare([]byte(got), []byte(d.MetricsToken)) != 1 {
+				writeError(w, http.StatusUnauthorized, "unauthorized", "metrics need the RUNNER_METRICS_TOKEN bearer token")
+				return
+			}
+		}
+		ctx, cancel := context.WithTimeout(r.Context(), 5*time.Second)
+		defer cancel()
+		w.Header().Set("Content-Type", "text/plain; version=0.0.4; charset=utf-8")
+		if err := metrics.Write(ctx, w, d.Metrics, d.Pool, d.Gauges...); err != nil {
+			// Headers are gone already; the scrape gets the process metrics and
+			// misses the queue ones, which Prometheus shows as absent.
+			d.Logger.Error("metrics: reading queue state", "err", err)
+		}
 	}
 }

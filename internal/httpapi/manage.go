@@ -14,6 +14,7 @@ import (
 	"github.com/jackc/pgx/v5/pgconn"
 
 	"github.com/viniengelage/runner/internal/lab"
+	"github.com/viniengelage/runner/internal/notify"
 	"github.com/viniengelage/runner/internal/projects"
 	"github.com/viniengelage/runner/internal/queue"
 )
@@ -35,6 +36,7 @@ func registerManage(mux *http.ServeMux, d Deps) {
 		mux.Handle(method+" /api/", protected)
 	}
 	api.HandleFunc("GET /api/auth/me", m.me)
+	api.HandleFunc("GET /api/events", m.events)
 	api.HandleFunc("GET /api/overview", m.overview)
 	api.HandleFunc("GET /api/projects", m.listProjects)
 	api.HandleFunc("POST /api/projects", m.createProject)
@@ -341,4 +343,53 @@ func decode(w http.ResponseWriter, r *http.Request, v any) bool {
 func (m *manage) audit(r *http.Request, msg string, args ...any) {
 	u, _ := currentUser(r)
 	m.Logger.Info("dashboard: "+msg, append([]any{"user", u.Email}, args...)...)
+}
+
+// events streams "changed" (Server-Sent Events) whenever a job changes, at
+// most every 250 ms, so the dashboard refetches only when there is news. A
+// comment every 20 s keeps proxies from closing an idle stream.
+func (m *manage) events(w http.ResponseWriter, r *http.Request) {
+	if m.Hub == nil {
+		writeError(w, http.StatusNotImplemented, "no_events", "event stream not available; poll instead")
+		return
+	}
+	flusher, ok := w.(http.Flusher)
+	if !ok {
+		writeError(w, http.StatusNotImplemented, "no_events", "streaming not supported")
+		return
+	}
+	changed, unsubscribe := m.Hub.Subscribe(notify.Changed)
+	defer unsubscribe()
+
+	h := w.Header()
+	h.Set("Content-Type", "text/event-stream")
+	h.Set("Cache-Control", "no-store")
+	// Stops nginx from buffering the stream into nothing.
+	h.Set("X-Accel-Buffering", "no")
+	fmt.Fprint(w, "retry: 2000\n\n")
+	flusher.Flush()
+
+	const minGap = 250 * time.Millisecond
+	keepAlive := time.NewTicker(20 * time.Second)
+	defer keepAlive.Stop()
+	for {
+		select {
+		case <-r.Context().Done():
+			return
+		case <-m.Stop:
+			return
+		case <-keepAlive.C:
+			fmt.Fprint(w, ": ping\n\n")
+		case <-changed:
+			fmt.Fprint(w, "event: changed\ndata: \n\n")
+		}
+		flusher.Flush()
+		// Under load jobs change thousands of times a second; the dashboard
+		// does not need to hear about each one.
+		select {
+		case <-time.After(minGap):
+		case <-r.Context().Done():
+			return
+		}
+	}
 }

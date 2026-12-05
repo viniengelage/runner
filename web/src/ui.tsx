@@ -1,5 +1,5 @@
 import type { ComponentChildren } from 'preact';
-import { conn, type Job } from './api.ts';
+import { conn, streaming, type Job } from './api.ts';
 import { ICONS, type IconName } from './icons.ts';
 import { stamp } from './format.ts';
 
@@ -67,7 +67,13 @@ export function Seg<T extends string>(props: { value: T; options: [T, string, st
 
 export function LivePill() {
   const { lastOk, failing } = conn.value;
-  const [tone, text]: [Tone, string] = failing ? ['warning', 'Reconectando…'] : lastOk ? ['success', 'Ao vivo · atualiza a cada segundo'] : ['neutral', 'Conectando…'];
+  const [tone, text]: [Tone, string] = failing
+    ? ['warning', 'Reconectando…']
+    : !lastOk
+      ? ['neutral', 'Conectando…']
+      : streaming.value
+        ? ['success', 'Ao vivo']
+        : ['success', 'Ao vivo · atualiza a cada segundo'];
   return (
     <span class={`pill live tone-${tone}`} role="status">
       <i class="dot" />

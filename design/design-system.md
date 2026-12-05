@@ -65,7 +65,7 @@ O info é azul-petróleo para não se confundir com o roxo da marca.
 
 - **Agendamentos é só leitura.** Quem declara é o app (`syncSchedules`). Editar pelo painel criaria duas fontes da verdade, e o próximo sync do app desfaria a mudança.
 - **O limite da fila pode ser alterado pelo painel** ("Alterar"), porque o runner aceita `PUT /v1/queues/{name}` de qualquer lado e a última escrita vale. A nota abaixo da tabela avisa isso.
-- **A pílula do topo mostra a conexão:** "Ao vivo" (positivo), "Conectando…" (neutro) e "Reconectando…" (atenção). Sem conexão, os números ficam parados e um aviso diz desde quando.
+- **A pílula do topo mostra a conexão:** "Ao vivo" (positivo; "· atualiza a cada segundo" quando o SSE cai e o painel volta ao polling), "Conectando…" (neutro) e "Reconectando…" (atenção). Sem conexão, os números ficam parados e um aviso diz desde quando.
 
 ## Ainda falta
 

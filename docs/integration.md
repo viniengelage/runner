@@ -209,7 +209,7 @@ Para dar mais uma tentativa a um job `failed`, depois de corrigir a causa: `runn
 
 - **Fila sem handler responde `503`**, que é retentável (para não matar jobs durante um deploy gradual). Um nome de fila digitado errado só aparece como `failed` depois de `maxAttempts`, com `last_error: no handler for queue X`.
 - **Cancelar não interrompe a chamada HTTP que já saiu.** O resultado dela é descartado.
-- **Precisão do agendamento:** cerca de 1 s para o cron e até 500 ms (`RUNNER_POLL_INTERVAL`) para pegar um job.
+- **Precisão do agendamento:** cerca de 1 s para o cron. Um job novo é pego em milissegundos (aviso entre instâncias, fase 10); sem o aviso, em até `RUNNER_POLL_INTERVAL` (2 s).
 - **`job_attempts` cresce sem limite.** Ainda não há limpeza automática.
 - **Relógio:** a assinatura tolera 5 minutos de diferença entre os relógios. Fora disso, o receptor responde `401` e o job é retentado até falhar.
 

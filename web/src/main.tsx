@@ -1,5 +1,6 @@
 import { render } from 'preact';
-import { api, me, type User } from './api.ts';
+import { effect } from '@preact/signals';
+import { api, me, streamEvents, type User } from './api.ts';
 import { LoginPage } from './pages/login.tsx';
 import { path } from './router.ts';
 import { Shell } from './shell.tsx';
@@ -39,5 +40,6 @@ async function boot() {
   }
 }
 boot();
+effect(() => streamEvents(!!me.value));
 
 render(<App />, document.getElementById('app')!);

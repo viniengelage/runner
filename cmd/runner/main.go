@@ -23,6 +23,8 @@ import (
 	"github.com/viniengelage/runner/internal/db"
 	"github.com/viniengelage/runner/internal/dispatch"
 	"github.com/viniengelage/runner/internal/httpapi"
+	"github.com/viniengelage/runner/internal/metrics"
+	"github.com/viniengelage/runner/internal/notify"
 	"github.com/viniengelage/runner/internal/projects"
 	"github.com/viniengelage/runner/internal/queue"
 	"github.com/viniengelage/runner/internal/schedule"
@@ -103,12 +105,17 @@ func serve(ctx context.Context, cfg config.Config, logger *slog.Logger) error {
 	}
 	defer pool.Close()
 
-	store := queue.NewStore(pool)
+	hub := notify.New(pool, cfg.Schema, logger)
+	store := queue.NewStore(pool).WithNotify(hub)
+	wake, _ := hub.Subscribe(notify.Ready)
+	jobMetrics := metrics.New()
 	workers := worker.NewPool(store, dispatch.New(pool, cfg.DispatchTimeout), worker.Config{
 		Concurrency:     cfg.WorkerConcurrency,
 		PollInterval:    cfg.PollInterval,
 		ShutdownTimeout: cfg.ShutdownTimeout,
 		LeaseDuration:   cfg.LeaseDuration,
+		Wake:            wake,
+		Metrics:         jobMetrics,
 	}, logger)
 	handler := httpapi.NewHandler(httpapi.Deps{
 		Pool:        pool,
@@ -119,6 +126,14 @@ func serve(ctx context.Context, cfg config.Config, logger *slog.Logger) error {
 		WorkerID:    workers.ID(),
 		Concurrency: cfg.WorkerConcurrency,
 		Dashboard:   dashboard.Handler(),
+		Hub:         hub,
+		Stop:        ctx.Done(),
+		Metrics:     jobMetrics,
+		Gauges: []metrics.Gauge{
+			{Name: "runner_worker_busy", Help: "Jobs this instance is running now.", Value: func() float64 { return float64(workers.Busy()) }},
+			{Name: "runner_worker_capacity", Help: "Jobs this instance can run at once (RUNNER_WORKER_CONCURRENCY).", Value: func() float64 { return float64(cfg.WorkerConcurrency) }},
+		},
+		MetricsToken: cfg.MetricsToken,
 	})
 
 	// errgroup runs the components and ties their fates: if one fails (say,
@@ -126,7 +141,8 @@ func serve(ctx context.Context, cfg config.Config, logger *slog.Logger) error {
 	g, gctx := errgroup.WithContext(ctx)
 	g.Go(func() error { return httpapi.Serve(gctx, cfg.HTTPAddr, handler, logger) })
 	g.Go(func() error { return workers.Run(gctx) })
-	g.Go(func() error { return schedule.NewScheduler(pool, logger).Run(gctx) })
+	g.Go(func() error { return schedule.NewScheduler(pool, logger).WithStore(store).Run(gctx) })
+	g.Go(func() error { return hub.Listen(gctx) })
 	return g.Wait()
 }
 

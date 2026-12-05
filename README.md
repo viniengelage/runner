@@ -84,6 +84,10 @@ runner user list
 runner user remove ana@empresa.com
 ```
 
+## Métricas
+
+`GET /metrics` no formato Prometheus: tentativas por resultado, duração, ocupação dos workers e, lidos do banco, jobs prontos, rodando, com falha final e a idade do job pronto mais antigo. Defina `RUNNER_METRICS_TOKEN` para exigir `Authorization: Bearer`. Detalhes e alertas sugeridos: `docs/notes/fase-10.md`.
+
 ## Integrando num app
 
 [`docs/integration.md`](docs/integration.md): passo a passo (banco, compose, projeto, SDK, produtor, consumidor), invariantes, tradução do pg-boss e um plano para o Lastro. Escrito para ser seguido por um agente.
@@ -96,7 +100,8 @@ runner user remove ana@empresa.com
 | `RUNNER_SCHEMA` | `runner` | Schema onde ficam as tabelas. Permite dividir um Postgres existente. |
 | `RUNNER_HTTP_ADDR` | `:8080` | Endereço do servidor HTTP |
 | `RUNNER_WORKER_CONCURRENCY` | `10` | Jobs simultâneos por instância |
-| `RUNNER_POLL_INTERVAL` | `500ms` | Intervalo de busca quando a fila está vazia |
+| `RUNNER_POLL_INTERVAL` | `2s` | Busca de reserva quando a fila está vazia. Jobs novos e retries acordam os workers na hora (fase 10); o polling cobre atrasos acima de 10 min e um `LISTEN` caído |
+| `RUNNER_METRICS_TOKEN` | vazio | Se definido, `/metrics` exige `Authorization: Bearer <token>` |
 | `RUNNER_SHUTDOWN_TIMEOUT` | `30s` | Quanto esperar pelos jobs em andamento ao desligar |
 | `RUNNER_DISPATCH_TIMEOUT` | `30s` | Quanto esperar pela resposta do app em cada job |
 | `RUNNER_LEASE_DURATION` | `30s` | Por quanto tempo um job é do worker sem heartbeat. Se a instância morrer, os jobs dela voltam para a fila depois disso. |

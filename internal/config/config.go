@@ -18,6 +18,7 @@ type Config struct {
 	ShutdownTimeout   time.Duration
 	DispatchTimeout   time.Duration
 	LeaseDuration     time.Duration
+	MetricsToken      string
 }
 
 var schemaName = regexp.MustCompile(`^[a-z_][a-z0-9_]{0,62}$`)
@@ -27,10 +28,12 @@ func Load() (Config, error) {
 		DatabaseURL: os.Getenv("DATABASE_URL"),
 		Schema:      envOr("RUNNER_SCHEMA", "runner"),
 		HTTPAddr:    envOr("RUNNER_HTTP_ADDR", ":8080"),
+		// Empty: /metrics is open, like most Prometheus targets on a private network.
+		MetricsToken: os.Getenv("RUNNER_METRICS_TOKEN"),
 	}
 	var errs []error
 	c.WorkerConcurrency, errs = intEnv("RUNNER_WORKER_CONCURRENCY", 10, errs)
-	c.PollInterval, errs = durationEnv("RUNNER_POLL_INTERVAL", 500*time.Millisecond, errs)
+	c.PollInterval, errs = durationEnv("RUNNER_POLL_INTERVAL", 2*time.Second, errs)
 	c.ShutdownTimeout, errs = durationEnv("RUNNER_SHUTDOWN_TIMEOUT", 30*time.Second, errs)
 	c.DispatchTimeout, errs = durationEnv("RUNNER_DISPATCH_TIMEOUT", 30*time.Second, errs)
 	c.LeaseDuration, errs = durationEnv("RUNNER_LEASE_DURATION", 30*time.Second, errs)

@@ -5,6 +5,8 @@ import (
 	"time"
 
 	"github.com/jackc/pgx/v5"
+
+	"github.com/viniengelage/runner/internal/notify"
 )
 
 // Claim atomically takes up to limit pending jobs and marks them running,
@@ -94,6 +96,9 @@ func (s *Store) Claim(ctx context.Context, workerID string, limit int, lease tim
 		}
 		return nil
 	})
+	if len(claimed) > 0 {
+		s.hub.Publish(notify.Changed)
+	}
 	return claimed, err
 }
 
@@ -141,7 +146,12 @@ func (s *Store) SetQueue(ctx context.Context, projectID, name string, concurrenc
 	if err != nil {
 		return Queue{}, err
 	}
-	return pgx.CollectExactlyOneRow(rows, pgx.RowToStructByName[Queue])
+	q, err := pgx.CollectExactlyOneRow(rows, pgx.RowToStructByName[Queue])
+	if err == nil {
+		// A raised limit frees slots for jobs already waiting.
+		s.published(true)
+	}
+	return q, err
 }
 
 func (s *Store) Queues(ctx context.Context, projectID string) ([]Queue, error) {

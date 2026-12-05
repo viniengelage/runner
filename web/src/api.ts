@@ -113,26 +113,81 @@ export async function api<T>(path: string, init?: RequestInit): Promise<T> {
   return body as T;
 }
 
-/** Fetches `path` now and every `ms` while the tab is visible. Changing `path` restarts it. */
+/** Bumped by the server's event stream each time a job changes. */
+export const pulse = signal(0);
+/** Whether the event stream is open; without it, pages poll every `ms`. */
+export const streaming = signal(false);
+
+let events: EventSource | null = null;
+
+/** Opens the event stream for a signed-in user (closed again on sign-out). */
+export function streamEvents(on: boolean) {
+  if (!on) {
+    events?.close();
+    events = null;
+    streaming.value = false;
+    return;
+  }
+  if (events) return;
+  events = new EventSource('/api/events');
+  events.onopen = () => {
+    streaming.value = true;
+    pulse.value++; // whatever changed while disconnected
+  };
+  events.addEventListener('changed', () => pulse.value++);
+  // The browser reconnects by itself; meanwhile pages fall back to polling.
+  events.onerror = () => (streaming.value = false);
+}
+
+/** While streaming, refetch at least this often anyway: "há 2 s" and rates move with the clock. */
+const IDLE_REFRESH = 10_000;
+
+/**
+ * Fetches `path` now, then again after each change the server announces, at
+ * most once every `ms`. Without the event stream it polls every `ms`. Hidden
+ * tabs fetch nothing. Changing `path` restarts it.
+ */
 export function usePoll<T>(path: string | null, ms = 1000): Signal<T | undefined> {
   const data = useSignal<T | undefined>(undefined);
   useEffect(() => {
     if (!path) return;
     let stop = false;
-    let timer: ReturnType<typeof setTimeout>;
-    const tick = async () => {
-      if (!document.hidden) {
-        try {
-          const v = await api<T>(path);
-          if (!stop) data.value = v;
-        } catch {}
-      }
-      if (!stop) timer = setTimeout(tick, ms);
+    let inflight = false;
+    let last = 0;
+    let timer: ReturnType<typeof setTimeout> | undefined;
+
+    const fetchNow = async () => {
+      if (stop || inflight || document.hidden) return;
+      inflight = true;
+      last = Date.now();
+      try {
+        const v = await api<T>(path);
+        if (!stop) data.value = v;
+      } catch {}
+      inflight = false;
     };
-    tick();
+    // Coalesces bursts: many changes within `ms` cost one fetch.
+    const soon = () => {
+      if (timer !== undefined) return;
+      timer = setTimeout(() => {
+        timer = undefined;
+        fetchNow();
+      }, Math.max(0, last + ms - Date.now()));
+    };
+
+    fetchNow();
+    const unsubscribe = pulse.subscribe(() => last && soon());
+    const clock = setInterval(() => {
+      if (!streaming.value || Date.now() - last >= IDLE_REFRESH) soon();
+    }, ms);
+    const onVisible = () => !document.hidden && soon();
+    document.addEventListener('visibilitychange', onVisible);
     return () => {
       stop = true;
       clearTimeout(timer);
+      clearInterval(clock);
+      unsubscribe();
+      document.removeEventListener('visibilitychange', onVisible);
     };
   }, [path]);
   return data;

@@ -10,6 +10,8 @@ import (
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgtype"
 	"github.com/jackc/pgx/v5/pgxpool"
+
+	"github.com/viniengelage/runner/internal/notify"
 )
 
 type Job struct {
@@ -84,17 +86,42 @@ const qualifiedColumns = `j.id, j.project_id, j.queue, j.payload, j.state, j.att
 
 type Store struct {
 	pool *pgxpool.Pool
+	hub  *notify.Hub
 }
 
 func NewStore(pool *pgxpool.Pool) *Store {
 	return &Store{pool: pool}
 }
 
+// WithNotify makes the store announce changes: workers then claim new jobs
+// right away instead of on the next poll, and the dashboard refreshes.
+func (s *Store) WithNotify(hub *notify.Hub) *Store {
+	s.hub = hub
+	return s
+}
+
+// published runs after a write committed: ready means a job may be claimable.
+func (s *Store) published(ready bool) {
+	if ready {
+		s.hub.Publish(notify.Ready)
+	}
+	s.hub.Publish(notify.Changed)
+}
+
 // Enqueue creates a job. With an idempotency key that was already used, it
 // returns the existing job and created=false instead.
 func (s *Store) Enqueue(ctx context.Context, projectID, queue string, payload json.RawMessage, opts Options) (job Job, created bool, err error) {
-	return EnqueueWith(ctx, s.pool, projectID, queue, payload, opts)
+	job, created, err = EnqueueWith(ctx, s.pool, projectID, queue, payload, opts)
+	if created {
+		s.published(true)
+		s.hub.PublishAt(notify.Ready, job.RunAt)
+	}
+	return job, created, err
 }
+
+// Enqueued announces jobs written by EnqueueWith in a transaction the caller
+// committed (the scheduler).
+func (s *Store) Enqueued() { s.published(true) }
 
 // EnqueueWith is Enqueue on a given connection or transaction.
 func EnqueueWith(ctx context.Context, db Querier, projectID, queue string, payload json.RawMessage, opts Options) (job Job, created bool, err error) {
@@ -163,6 +190,9 @@ func (s *Store) EnqueueBatch(ctx context.Context, projectID, queue string, paylo
 		`INSERT INTO jobs (project_id, queue, payload) SELECT $1, $2, unnest($3::jsonb[])`,
 		projectID, queue, texts,
 	)
+	if err == nil {
+		s.published(true)
+	}
 	return tag.RowsAffected(), err
 }
 
@@ -227,6 +257,12 @@ func (s *Store) finish(ctx context.Context, job Job, workerID, state string, rea
 		FROM j`,
 		job.ID, workerID, state, reason, delay.Seconds(), job.Attempts,
 	)
+	if err == nil {
+		s.published(false)
+		if state == StatePending {
+			s.hub.PublishAt(notify.Ready, time.Now().Add(delay))
+		}
+	}
 	return tag.RowsAffected() == 1, err
 }
 
@@ -284,7 +320,11 @@ func (s *Store) ReapExpired(ctx context.Context, limit int) ([]string, error) {
 	if err != nil {
 		return nil, err
 	}
-	return pgx.CollectRows(rows, pgx.RowTo[string])
+	ids, err := pgx.CollectRows(rows, pgx.RowTo[string])
+	if len(ids) > 0 {
+		s.published(true)
+	}
+	return ids, err
 }
 
 // Cancel stops a job that has not finished. A pending job will never run; a
@@ -322,6 +362,9 @@ func (s *Store) transition(ctx context.Context, projectID, id, update string) (J
 			return Job{}, err
 		}
 		return Job{}, ErrConflict
+	}
+	if err == nil {
+		s.published(job.State == StatePending)
 	}
 	return job, err
 }

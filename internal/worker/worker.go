@@ -8,8 +8,10 @@ import (
 	"os"
 	"runtime/debug"
 	"sync"
+	"sync/atomic"
 	"time"
 
+	"github.com/viniengelage/runner/internal/metrics"
 	"github.com/viniengelage/runner/internal/queue"
 )
 
@@ -32,6 +34,12 @@ type Config struct {
 	// heartbeat renews it every third of that, and the reaper checks for
 	// expired leases at the same pace. Default 30s.
 	LeaseDuration time.Duration
+	// Wake, when set, makes the pool look for jobs right away instead of at
+	// the next poll (notify.Ready). PollInterval stays as the fallback, and is
+	// what picks up delayed jobs and retries when they become due.
+	Wake <-chan struct{}
+	// Metrics, when set, counts attempts by outcome and times them.
+	Metrics *metrics.Jobs
 
 	// frozen stops the heartbeat and the reaper while jobs keep running, as a
 	// stopped process would (GC pause, SIGSTOP). Tests only.
@@ -52,6 +60,7 @@ type Pool struct {
 	// the heartbeat can stop work on a job whose lease was lost.
 	mu      sync.Mutex
 	running map[runKey]context.CancelFunc
+	busy    atomic.Int64
 }
 
 // runKey includes the attempt: if the reaper takes a job back and this same
@@ -78,6 +87,9 @@ func NewPool(store *queue.Store, handler Handler, cfg Config, logger *slog.Logge
 }
 
 func (p *Pool) ID() string { return p.id }
+
+// Busy is how many jobs this pool is running right now.
+func (p *Pool) Busy() int { return int(p.busy.Load()) }
 
 // Run fetches and executes jobs until ctx is cancelled, then waits up to
 // ShutdownTimeout for running jobs to finish.
@@ -137,6 +149,7 @@ loop:
 		case <-ctx.Done():
 			break loop
 		case <-freed:
+		case <-p.cfg.Wake:
 		case <-time.After(p.cfg.PollInterval):
 		}
 	}
@@ -176,7 +189,9 @@ func (p *Pool) execute(ctx context.Context, job queue.Job) {
 		p.mu.Unlock()
 	}()
 
+	p.busy.Add(1)
 	err := p.safeHandle(ctx, job)
+	p.busy.Add(-1)
 
 	// The result must be recorded even if a shutdown started meanwhile.
 	writeCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
@@ -187,15 +202,18 @@ func (p *Pool) execute(ctx context.Context, job queue.Job) {
 	var applied bool
 	var writeErr error
 	var report func()
+	var outcome string
 	took := time.Since(start)
 	switch {
 	case err == nil:
 		applied, writeErr = p.store.Complete(writeCtx, job, p.id)
+		outcome = metrics.Completed
 		report = func() { log.Info("job completed", "took", took) }
 
 	case job.Attempts < job.MaxAttempts && retryable(err):
 		delay := retryDelay(err, time.Duration(job.RetryDelayMS)*time.Millisecond, job.Attempts)
 		applied, writeErr = p.store.Retry(writeCtx, job, p.id, err.Error(), delay)
+		outcome = metrics.Retried
 		report = func() {
 			log.Warn("job failed, will retry", "err", err, "took", took,
 				"retry_in", delay.Round(time.Millisecond), "max_attempts", job.MaxAttempts)
@@ -207,6 +225,7 @@ func (p *Pool) execute(ctx context.Context, job queue.Job) {
 			reason = "not retryable"
 		}
 		applied, writeErr = p.store.Fail(writeCtx, job, p.id, err.Error())
+		outcome = metrics.Failed
 		report = func() { log.Error("job failed for good", "err", err, "took", took, "why", reason) }
 	}
 
@@ -214,11 +233,15 @@ func (p *Pool) execute(ctx context.Context, job queue.Job) {
 	case writeErr != nil:
 		log.Error("record result", "err", writeErr, "handler_err", err)
 	case !applied:
+		outcome = metrics.Discarded
 		// The job is no longer this attempt's: it was cancelled, or the lease ran
 		// out and the reaper took it back (and maybe another worker ran it).
 		log.Warn("job no longer ours (cancelled or lease lost): result discarded", "took", took, "handler_err", err)
 	default:
 		report()
+	}
+	if writeErr == nil {
+		p.cfg.Metrics.Observe(job.Queue, outcome, took)
 	}
 }
 

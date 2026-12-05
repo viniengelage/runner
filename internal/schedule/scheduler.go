@@ -26,7 +26,9 @@ import (
 // TestSchedulerFiresOnce shows that either defense alone is enough, and that
 // without both, three instances fire three jobs.
 type Scheduler struct {
-	pool     *pgxpool.Pool
+	pool *pgxpool.Pool
+	// store, when set, announces fired jobs so workers take them at once.
+	store    *queue.Store
 	logger   *slog.Logger
 	interval time.Duration
 	now      func() time.Time
@@ -42,6 +44,12 @@ func NewScheduler(pool *pgxpool.Pool, logger *slog.Logger) *Scheduler {
 	return &Scheduler{pool: pool, logger: logger, interval: time.Second, now: time.Now}
 }
 
+// WithStore makes fired jobs wake the workers instead of waiting for a poll.
+func (s *Scheduler) WithStore(store *queue.Store) *Scheduler {
+	s.store = store
+	return s
+}
+
 func (s *Scheduler) Run(ctx context.Context) error {
 	t := time.NewTicker(s.interval)
 	defer t.Stop()
@@ -51,8 +59,12 @@ func (s *Scheduler) Run(ctx context.Context) error {
 			return nil
 		case <-t.C:
 		}
-		if _, err := s.Tick(ctx); err != nil && ctx.Err() == nil {
+		fired, err := s.Tick(ctx)
+		if err != nil && ctx.Err() == nil {
 			s.logger.Error("scheduler tick failed", "err", err)
+		}
+		if fired > 0 && s.store != nil {
+			s.store.Enqueued()
 		}
 	}
 }

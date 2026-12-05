@@ -9,6 +9,8 @@
 | `cmd/runner` | binário: `serve`, `migrate`, `health`, `project ...` |
 | `internal/queue` | jobs no Postgres: enqueue, claim (SKIP LOCKED + limite por fila), finish com fencing, leases, reaper |
 | `internal/worker` | pool: claim → execute → Complete/Retry/Fail, heartbeat, retry com backoff |
+| `internal/notify` | avisos "job pronto" e "mudou": na hora no processo, `pg_notify` agrupado entre instâncias (nunca dentro da transação do job, veja `docs/notes/fase-10.md`) |
+| `internal/metrics` | `/metrics` no formato Prometheus, sem dependência |
 | `internal/dispatch` | `worker.Handler` de produção: POST assinado para o endpoint do projeto |
 | `internal/users` | contas do painel e sessões (decisão 010); criadas por `runner user add` |
 | `internal/schedule` | cron sem líder (row lock + idempotency key) |
