@@ -51,6 +51,9 @@ export interface QueueStat {
   retrying: number;
   failed_last_hour: number;
   concurrency: number | null;
+  key_concurrency: number | null;
+  rate_limit: number | null;
+  rate_period_ms: number | null;
 }
 
 export interface Schedule {

@@ -13,6 +13,7 @@ export interface Job<P = unknown> {
   lastError: string | null;
   idempotencyKey: string | null;
   scheduleId: string | null;
+  concurrencyKey: string | null;
   runAt: Date;
   createdAt: Date;
   startedAt: Date | null;
@@ -37,6 +38,22 @@ export interface EnqueueOptions {
   runAt?: Date;
   /** Shortcut for runAt = now + delay. */
   delayMs?: number;
+  /**
+   * Groups jobs for the queue's `keyConcurrency` limit: with a limit of 1,
+   * jobs with the same key (`office:42`) run one at a time while other keys
+   * run alongside.
+   */
+  concurrencyKey?: string;
+}
+
+/** Queue limits for `configureQueue`. Omitted fields stay as they are; `null` removes the limit. */
+export interface QueueLimits {
+  /** At most this many jobs of the queue running at once. */
+  concurrency?: number | null;
+  /** At most this many running at once per `concurrencyKey`. */
+  keyConcurrency?: number | null;
+  /** At most `limit` jobs started per `periodMs` (a token bucket: bursts up to `limit`). */
+  rateLimit?: { limit: number; periodMs: number } | null;
 }
 
 export interface ScheduleSpec<Q extends string = string, P = unknown> {

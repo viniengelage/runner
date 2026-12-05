@@ -16,7 +16,7 @@ const NAV: [string, IconName, string][] = [
 
 export function Shell({ children }: { children: ComponentChildren }) {
   const projects = usePoll<Project[]>('/api/projects', 10_000);
-  const ov = usePoll<{ overview: Overview }>('/api/overview', 5_000);
+  const ov = usePoll<{ overview: Overview; self: { schema: string } }>('/api/overview', 5_000);
   const failed = ov.value?.overview.counts.failed ?? 0;
   const instances = Math.max(1, ov.value?.overview.workers.length ?? 1);
   const q = useSignal('');
@@ -59,7 +59,7 @@ export function Shell({ children }: { children: ComponentChildren }) {
             </span>
             <div class="nav-text">
               <span class="t-body-s">{instances === 1 ? '1 instância ativa' : `${instances} instâncias ativas`}</span>
-              <span class="t-cap">Postgres · schema runner</span>
+              <span class="t-cap">Postgres · schema {ov.value?.self.schema ?? '…'}</span>
             </div>
             <button class="icon-btn" aria-label="Trocar tema" title="Trocar tema" onClick={() => (theme.value = theme.value === 'dark' ? 'light' : 'dark')}>
               <Icon name={theme.value === 'dark' ? 'sun' : 'moon'} />

@@ -28,6 +28,7 @@ type Job struct {
 	TimeoutMS      *int            `db:"timeout_ms" json:"timeout_ms"`
 	IdempotencyKey *string         `db:"idempotency_key" json:"idempotency_key"`
 	ScheduleID     *string         `db:"schedule_id" json:"schedule_id"`
+	ConcurrencyKey *string         `db:"concurrency_key" json:"concurrency_key"`
 	LeaseUntil     *time.Time      `db:"lease_until" json:"lease_until"`
 	RunAt          time.Time       `db:"run_at" json:"run_at"`
 	CreatedAt      time.Time       `db:"created_at" json:"created_at"`
@@ -68,6 +69,10 @@ type Options struct {
 	IdempotencyKey *string `json:"idempotency_key"`
 	// RunAt delays the job: it is not claimed before this time.
 	RunAt *time.Time `json:"run_at"`
+	// ConcurrencyKey groups jobs inside the queue for its key_concurrency
+	// limit: with a limit of 1 and key "office:42", that office's jobs run
+	// one at a time while other offices' run alongside.
+	ConcurrencyKey *string `json:"concurrency_key"`
 	// ScheduleID links a job to the schedule that fired it. Set by the
 	// scheduler, never by clients.
 	ScheduleID *string `json:"-"`
@@ -79,10 +84,10 @@ type Querier interface {
 	Query(ctx context.Context, sql string, args ...any) (pgx.Rows, error)
 }
 
-const columns = `id, project_id, queue, payload, state, attempts, last_error, worker, max_attempts, retry_delay_ms, timeout_ms, idempotency_key, schedule_id, lease_until, run_at, created_at, started_at, finished_at`
+const columns = `id, project_id, queue, payload, state, attempts, last_error, worker, max_attempts, retry_delay_ms, timeout_ms, idempotency_key, schedule_id, concurrency_key, lease_until, run_at, created_at, started_at, finished_at`
 
 // columns qualified with j., for queries that alias jobs as j.
-const qualifiedColumns = `j.id, j.project_id, j.queue, j.payload, j.state, j.attempts, j.last_error, j.worker, j.max_attempts, j.retry_delay_ms, j.timeout_ms, j.idempotency_key, j.schedule_id, j.lease_until, j.run_at, j.created_at, j.started_at, j.finished_at`
+const qualifiedColumns = `j.id, j.project_id, j.queue, j.payload, j.state, j.attempts, j.last_error, j.worker, j.max_attempts, j.retry_delay_ms, j.timeout_ms, j.idempotency_key, j.schedule_id, j.concurrency_key, j.lease_until, j.run_at, j.created_at, j.started_at, j.finished_at`
 
 type Store struct {
 	pool *pgxpool.Pool
@@ -136,11 +141,11 @@ func EnqueueWith(ctx context.Context, db Querier, projectID, queue string, paylo
 	// ON CONFLICT DO NOTHING: if the key exists, the INSERT returns no row
 	// instead of failing. The unique index decides, atomically, who was first.
 	rows, err := db.Query(ctx, `
-		INSERT INTO jobs (project_id, queue, payload, max_attempts, retry_delay_ms, timeout_ms, idempotency_key, run_at, schedule_id)
-		VALUES ($1, $2, $3, $4, $5, $6, $7, coalesce($8, now()), $9)
+		INSERT INTO jobs (project_id, queue, payload, max_attempts, retry_delay_ms, timeout_ms, idempotency_key, run_at, schedule_id, concurrency_key)
+		VALUES ($1, $2, $3, $4, $5, $6, $7, coalesce($8, now()), $9, $10)
 		ON CONFLICT (project_id, idempotency_key) WHERE idempotency_key IS NOT NULL DO NOTHING
 		RETURNING `+columns,
-		projectID, queue, payload, maxAttempts, retryDelay, opts.TimeoutMS, opts.IdempotencyKey, opts.RunAt, opts.ScheduleID,
+		projectID, queue, payload, maxAttempts, retryDelay, opts.TimeoutMS, opts.IdempotencyKey, opts.RunAt, opts.ScheduleID, opts.ConcurrencyKey,
 	)
 	if err != nil {
 		return Job{}, false, err

@@ -1,5 +1,5 @@
 import { RunnerError } from './errors.ts';
-import type { EnqueueOptions, Job, QueueMap, Schedule, ScheduleSpec } from './types.ts';
+import type { EnqueueOptions, Job, QueueLimits, QueueMap, Schedule, ScheduleSpec } from './types.ts';
 
 export interface ClientOptions {
   /** The runner's base URL, e.g. http://localhost:8080 */
@@ -25,6 +25,7 @@ function toJob<P>(r: Raw): Job<P> {
     lastError: (r.last_error as string) ?? null,
     idempotencyKey: (r.idempotency_key as string) ?? null,
     scheduleId: (r.schedule_id as string) ?? null,
+    concurrencyKey: (r.concurrency_key as string) ?? null,
     runAt: new Date(r.run_at as string),
     createdAt: new Date(r.created_at as string),
     startedAt: date(r.started_at),
@@ -102,6 +103,7 @@ export class Client<Q extends QueueMap = QueueMap> {
       idempotency_key: opts.idempotencyKey,
       run_at: opts.runAt?.toISOString(),
       delay_ms: opts.delayMs,
+      concurrency_key: opts.concurrencyKey,
     };
     const { data } = await this.#call('POST', '/v1/jobs', body, opts.idempotencyKey !== undefined);
     return toJob(data as Raw);
@@ -175,6 +177,22 @@ export class Client<Q extends QueueMap = QueueMap> {
 
   /** Limit how many jobs of `queue` run at once, across all runner instances. `null` removes the limit. */
   async setConcurrency(queue: keyof Q & string, concurrency: number | null): Promise<void> {
-    await this.#call('PUT', `/v1/queues/${encodeURIComponent(queue)}`, { concurrency }, true);
+    await this.configureQueue(queue, { concurrency });
+  }
+
+  /**
+   * Set some of the queue's limits. Only the fields given change; `null`
+   * removes that limit, and the others stay as they are.
+   *
+   *   await runner.configureQueue('ai.generate', { keyConcurrency: 1, rateLimit: { limit: 60, periodMs: 60_000 } })
+   */
+  async configureQueue(queue: keyof Q & string, limits: QueueLimits): Promise<void> {
+    const body: Raw = {};
+    if (limits.concurrency !== undefined) body.concurrency = limits.concurrency;
+    if (limits.keyConcurrency !== undefined) body.key_concurrency = limits.keyConcurrency;
+    if (limits.rateLimit !== undefined) {
+      body.rate_limit = limits.rateLimit && { limit: limits.rateLimit.limit, period_ms: limits.rateLimit.periodMs };
+    }
+    await this.#call('PUT', `/v1/queues/${encodeURIComponent(queue)}`, body, true);
   }
 }

@@ -125,6 +125,7 @@ func serve(ctx context.Context, cfg config.Config, logger *slog.Logger) error {
 		DatabaseURL: cfg.DatabaseURL,
 		WorkerID:    workers.ID(),
 		Concurrency: cfg.WorkerConcurrency,
+		Schema:      cfg.Schema,
 		Dashboard:   dashboard.Handler(),
 		Hub:         hub,
 		Stop:        ctx.Done(),

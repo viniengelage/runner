@@ -214,6 +214,10 @@ type QueueStat struct {
 	Retrying    int    `db:"retrying" json:"retrying"`
 	FailedHour  int    `db:"failed_hour" json:"failed_last_hour"`
 	Concurrency *int   `db:"concurrency" json:"concurrency"`
+	// Set by the app (SDK); the dashboard shows them but edits only Concurrency.
+	KeyConcurrency *int `db:"key_concurrency" json:"key_concurrency"`
+	RateLimit      *int `db:"rate_limit" json:"rate_limit"`
+	RatePeriodMS   *int `db:"rate_period_ms" json:"rate_period_ms"`
 }
 
 // QueueStats lists every queue that has a limit or a job that is unfinished
@@ -233,7 +237,7 @@ func (s *Store) QueueStats(ctx context.Context) ([]QueueStat, error) {
 		SELECT p.id AS project_id, p.slug AS project_slug, coalesce(l.name, q.name) AS name,
 		       coalesce(l.running, 0) AS running, coalesce(l.pending, 0) AS pending,
 		       coalesce(l.retrying, 0) AS retrying, coalesce(l.failed_hour, 0) AS failed_hour,
-		       q.concurrency
+		       q.concurrency, q.key_concurrency, q.rate_limit, q.rate_period_ms
 		FROM live l
 		FULL JOIN queues q ON q.project_id = l.project_id AND q.name = l.name
 		JOIN projects p ON p.id = coalesce(l.project_id, q.project_id)

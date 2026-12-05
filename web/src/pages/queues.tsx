@@ -1,6 +1,6 @@
 import { useSignal } from '@preact/signals';
 import { api, usePoll, type QueueStat } from '../api.ts';
-import { n } from '../format.ts';
+import { n, rateLabel } from '../format.ts';
 import { byProject } from '../state.ts';
 import { Icon, OfflineBanner, Pill, Skel } from '../ui.tsx';
 
@@ -25,7 +25,7 @@ export function QueuesPage() {
           <span style={{ width: '72px' }} class="num">Na fila</span>
           <span style={{ width: '72px' }} class="num">Em retry</span>
           <span style={{ width: '80px' }} class="num">Falhas 1 h</span>
-          <span style={{ width: '96px' }}>Limite</span>
+          <span style={{ width: '120px' }}>Limite</span>
           <span style={{ width: '56px' }} />
         </div>
         {!rows ? (
@@ -67,9 +67,13 @@ export function QueuesPage() {
                   <span class="num" style={{ width: '72px' }}>{n(q.pending)}</span>
                   <span class={`num ${q.retrying ? '' : 'subtle'}`} style={{ width: '72px' }}>{n(q.retrying)}</span>
                   <span class={`num ${q.failed_last_hour ? 'danger' : 'subtle'}`} style={{ width: '80px' }}>{n(q.failed_last_hour)}</span>
-                  <span class={q.concurrency === null ? 'muted' : ''} style={{ width: '96px' }}>
-                    {q.concurrency === null ? 'Sem limite' : `Até ${q.concurrency}`}
-                  </span>
+                  <div style={{ width: '120px', display: 'flex', flexDirection: 'column', gap: '2px' }}>
+                    <span class={q.concurrency === null ? 'muted' : ''}>
+                      {q.concurrency === null ? 'Sem limite' : `Até ${q.concurrency}`}
+                    </span>
+                    {q.key_concurrency !== null && <span class="t-cap">{q.key_concurrency} por chave</span>}
+                    {q.rate_limit !== null && <span class="t-cap">{rateLabel(q.rate_limit, q.rate_period_ms!)}</span>}
+                  </div>
                   <span style={{ width: '56px', textAlign: 'right' }}>
                     <button class="link" onClick={() => (editing.value = q)}>
                       Alterar
@@ -82,7 +86,7 @@ export function QueuesPage() {
         )}
       </section>
       <div class="note t-cap">
-        <Icon name="info" />O app também define limites pelo SDK (runner.setConcurrency). A última alteração vale, venha de onde vier.
+        <Icon name="info" />O app também define limites pelo SDK (runner.configureQueue). Limite por chave e ritmo vêm só de lá. A última alteração vale, venha de onde vier.
       </div>
       {editing.value && <LimitSheet q={editing.value} onClose={() => (editing.value = null)} />}
     </div>
@@ -171,6 +175,15 @@ function LimitSheet({ q, onClose }: { q: QueueStat; onClose: () => void }) {
             <span>ao mesmo tempo</span>
           </label>
           {error.value && <span class="t-cap danger">{error.value}</span>}
+          {(q.key_concurrency !== null || q.rate_limit !== null) && (
+            <span class="t-cap">
+              Também valem, definidos pelo app:{' '}
+              {[q.key_concurrency !== null && `${q.key_concurrency} por chave`, q.rate_limit !== null && rateLabel(q.rate_limit, q.rate_period_ms!)]
+                .filter(Boolean)
+                .join(' · ')}
+              .
+            </span>
+          )}
         </div>
         <div class="banner tone-info" style={{ alignItems: 'flex-start' }}>
           <Icon name="info" />
@@ -211,3 +224,4 @@ function effect(q: QueueStat, limit: number | null): string | null {
   }
   return null;
 }
+

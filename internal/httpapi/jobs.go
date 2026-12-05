@@ -46,6 +46,8 @@ func validateOptions(o queue.Options) string {
 		return "timeout_ms must be between 100 and 900000 (15min)"
 	case o.IdempotencyKey != nil && (*o.IdempotencyKey == "" || len(*o.IdempotencyKey) > 255):
 		return "idempotency_key must have 1 to 255 characters"
+	case o.ConcurrencyKey != nil && (*o.ConcurrencyKey == "" || len(*o.ConcurrencyKey) > 255):
+		return "concurrency_key must have 1 to 255 characters"
 	}
 	return ""
 }

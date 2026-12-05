@@ -77,6 +77,7 @@ Em `POST /v1/jobs`, ao lado de `queue` e `payload`:
 | `idempotency_key` | — | Até 255 caracteres. Repetir o pedido com a mesma chave devolve o job original (`200`, header `Idempotent-Replayed: true`) em vez de criar outro. Mesma chave com fila ou payload diferente: `409`. Também aceito no header `Idempotency-Key`. |
 | `run_at` | agora | RFC 3339. O job não roda antes disso (até 1 ano à frente; no passado = já). |
 | `delay_ms` | — | Atalho para `run_at = agora + delay`. Não junto com `run_at`. |
+| `concurrency_key` | — | Até 255 caracteres. Agrupa jobs da fila para o `key_concurrency` dela (veja abaixo). Volta no job como `concurrency_key`. |
 
 Equivalência com o pg-boss: `retryLimit: 3` → `max_attempts: 4`; `retryDelay: 5` → `retry_delay_ms: 5000`; `expireInSeconds: 600` → `timeout_ms: 600000`. O backoff é sempre exponencial.
 
@@ -94,14 +95,24 @@ PUT /v1/schedules/{key}
 - `GET /v1/schedules`, `GET /v1/schedules/{key}`, `DELETE /v1/schedules/{key}` (`204`; jobs já criados continuam).
 - Chave: 1–255 caracteres entre letras, dígitos, `.`, `_`, `:` e `-`.
 
-## Limite de concorrência por fila
+## Limites por fila
 
 ```http
 PUT /v1/queues/{name}
-{"concurrency": 2}
+{"concurrency": 2, "key_concurrency": 1, "rate_limit": {"limit": 60, "period_ms": 60000}}
 ```
 
-No máximo 2 jobs da fila rodando ao mesmo tempo, **somando todas as instâncias do runner**. `{"concurrency": null}` remove o limite. `GET /v1/queues` lista as configurações. A fila não precisa existir antes: a configuração e os jobs só a referenciam pelo nome.
+Todos valem **somando todas as instâncias do runner**:
+
+| Campo | |
+|---|---|
+| `concurrency` | No máximo N jobs da fila rodando ao mesmo tempo (1–10000). |
+| `key_concurrency` | No máximo N rodando ao mesmo tempo **por `concurrency_key`** (1–10000). Jobs sem chave só respeitam os outros limites. |
+| `rate_limit` | No máximo `limit` jobs **iniciados** a cada `period_ms` (`limit` 1–1000000, `period_ms` 1000–86400000). É um token bucket: aceita rajadas de até `limit` e repõe aos poucos. Retries também gastam. |
+
+Só os campos enviados mudam; os outros ficam como estão. `null` remove aquele limite (`{"concurrency": null}`), e trocar o `rate_limit` começa com o balde cheio. A resposta e o `GET /v1/queues` trazem `name`, `concurrency`, `key_concurrency`, `rate_limit`, `rate_period_ms` e `updated_at`. A fila não precisa existir antes: a configuração e os jobs só a referenciam pelo nome.
+
+Entre filas sem limite, o runner pega os jobs **em rodízio**: o mais antigo de cada fila, depois o segundo de cada uma, e assim por diante. Uma fila com 100 mil jobs não faz outra esperar por eles.
 
 ## Estados
 

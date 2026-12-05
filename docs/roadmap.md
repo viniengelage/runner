@@ -11,7 +11,7 @@ Cada fase entrega algo que funciona e tem um tema de estudo. Em toda fase há um
 | 4 | Leases, heartbeat e reaper | Worker que morre no meio do job | ✅ |
 | 5 | Idempotency keys e deduplicação | Por que exactly-once é ilusão | ✅ (só a chave no enfileiramento) |
 | 6 | Jobs atrasados, cron (sem líder: trava por linha + chave) | Agendamento distribuído sem disparo duplicado | ✅ |
-| 7 | Concorrência por fila e por chave, rate limit, fairness entre projetos | Semáforos, starvation | ✅ (só o limite por fila) |
+| 7 | Concorrência por fila e por chave, rate limit, fairness entre projetos | Semáforos, starvation | ✅ (fairness entre filas, não por peso) |
 | 8 | SDK TypeScript (`sdks/typescript`) e app de exemplo | Design de SDK, tipos ponta a ponta | ✅ (sem publicação no npm) |
 | 9 | Dashboard: projetos, filas, runs, payloads, retry manual | API de gestão, SPA embutida no binário | ✅ (Preact, decisão 009) |
 | 10 | Tempo real e métricas: runs ao vivo, throughput, latência, `/metrics` | LISTEN/NOTIFY → SSE, agregação | ✅ (sem percentis no painel) |

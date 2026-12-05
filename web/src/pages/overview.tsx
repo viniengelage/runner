@@ -1,5 +1,5 @@
 import { usePoll, type Job, type Overview, type QueueStat } from '../api.ts';
-import { ago, duration, n, n1, pct, shortId, when } from '../format.ts';
+import { ago, duration, n, n1, pct, rateLabel, shortId, when } from '../format.ts';
 import { go, param, setParams } from '../router.ts';
 import { byProject, project } from '../state.ts';
 import { Icon, OfflineBanner, Pill, Seg, Skel, StatePill } from '../ui.tsx';
@@ -170,7 +170,7 @@ function QueueLine({ q }: { q: QueueStat }) {
           </span>
         </div>
         {q.concurrency === null ? (
-          <span class="t-cap">Sem limite</span>
+          <span class="t-cap">{q.rate_limit !== null ? rateLabel(q.rate_limit, q.rate_period_ms!) : q.key_concurrency !== null ? `${q.key_concurrency} por chave` : 'Sem limite'}</span>
         ) : full ? (
           <Pill tone="warning">
             No limite · {q.running} de {q.concurrency}

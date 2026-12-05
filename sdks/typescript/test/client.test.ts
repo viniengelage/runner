@@ -33,10 +33,10 @@ const client = new Client<Queues>({ url: fake.url.href, apiKey: 'rk_test' });
 
 test('enqueue sends the protocol fields and maps the job', async () => {
   script.push(() => Response.json(job({ max_attempts: 5 }), { status: 201 }));
-  const j = await client.enqueue('email.send', { to: 'a' }, { maxAttempts: 5, delayMs: 1000, idempotencyKey: 'k1' });
+  const j = await client.enqueue('email.send', { to: 'a' }, { maxAttempts: 5, delayMs: 1000, idempotencyKey: 'k1', concurrencyKey: 'office:1' });
   expect(calls[0]).toEqual({
     method: 'POST', path: '/v1/jobs', auth: 'Bearer rk_test',
-    body: { queue: 'email.send', payload: { to: 'a' }, max_attempts: 5, delay_ms: 1000, idempotency_key: 'k1' },
+    body: { queue: 'email.send', payload: { to: 'a' }, max_attempts: 5, delay_ms: 1000, idempotency_key: 'k1', concurrency_key: 'office:1' },
   });
   expect(j.maxAttempts).toBe(5);
   expect(j.runAt).toBeInstanceOf(Date);
@@ -76,4 +76,13 @@ test('syncSchedules upserts the wanted keys and deletes the rest of the prefix',
     'GET /v1/schedules',
     'DELETE /v1/schedules/routine%3Aold', // sweep:ai is outside the prefix: untouched
   ]);
+});
+
+test('configureQueue sends only the limits given, null removing one', async () => {
+  script.push(() => Response.json({}));
+  await client.configureQueue('email.send', { keyConcurrency: 1, rateLimit: { limit: 60, periodMs: 60_000 }, concurrency: null });
+  expect(calls[0]).toEqual({
+    method: 'PUT', path: '/v1/queues/email.send', auth: 'Bearer rk_test',
+    body: { key_concurrency: 1, rate_limit: { limit: 60, period_ms: 60_000 }, concurrency: null },
+  });
 });

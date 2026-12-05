@@ -24,6 +24,7 @@ type Deps struct {
 	DatabaseURL string
 	WorkerID    string
 	Concurrency int
+	Schema      string
 	Dashboard   http.Handler
 	// Hub feeds the dashboard's event stream; without it the dashboard polls.
 	Hub *notify.Hub

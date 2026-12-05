@@ -77,6 +77,13 @@ await runner.unschedule('report:daily');
 await runner.syncSchedules('routine:', routines.map((r) => [`routine:${r.id}`, { queue: 'routine.run', cron: r.cron, payload: { routineId: r.id } }]));
 
 await runner.setConcurrency('invoices.submit', 2); // no máximo 2 ao mesmo tempo, em todas as instâncias
+
+// só os campos passados mudam; null remove o limite
+await runner.configureQueue('ai.generate', {
+  keyConcurrency: 1,                          // 1 por concurrencyKey de cada vez
+  rateLimit: { limit: 60, periodMs: 60_000 }, // no máximo 60 iniciados por minuto
+});
+await runner.enqueue('ai.generate', { officeId: 42 }, { concurrencyKey: 'office:42' });
 ```
 
 ## Migrando do pg-boss

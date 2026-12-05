@@ -72,7 +72,7 @@ func (m *manage) overview(w http.ResponseWriter, r *http.Request) {
 	}
 	writeJSON(w, http.StatusOK, map[string]any{
 		"overview": o,
-		"self":     map[string]any{"worker": m.WorkerID, "concurrency": m.Concurrency},
+		"self":     map[string]any{"worker": m.WorkerID, "concurrency": m.Concurrency, "schema": m.Schema},
 	})
 }
 
@@ -280,29 +280,17 @@ func (m *manage) listQueues(w http.ResponseWriter, r *http.Request) {
 
 // putQueue is PUT /v1/queues/{name} for any project, by project id.
 func (m *manage) putQueue(w http.ResponseWriter, r *http.Request) {
-	var req struct {
-		Concurrency *int `json:"concurrency"`
-	}
-	if !decode(w, r, &req) {
-		return
-	}
 	name := r.PathValue("name")
 	if !queuePattern.MatchString(name) {
 		writeError(w, http.StatusBadRequest, "invalid_queue", "invalid queue name")
 		return
 	}
-	if req.Concurrency != nil && (*req.Concurrency < 1 || *req.Concurrency > 10000) {
-		writeError(w, http.StatusBadRequest, "invalid_concurrency", "concurrency must be between 1 and 10000, or null for no limit")
+	change, msg := decodeQueueChange(http.MaxBytesReader(w, r.Body, maxBodyBytes))
+	if msg != "" {
+		writeError(w, http.StatusBadRequest, "invalid_concurrency", msg)
 		return
 	}
-	q, err := m.Store.SetQueue(r.Context(), r.PathValue("project"), name, req.Concurrency)
-	if err == nil {
-		limit := "none"
-		if req.Concurrency != nil {
-			limit = strconv.Itoa(*req.Concurrency)
-		}
-		m.audit(r, "queue limit set", "project", r.PathValue("project"), "queue", name, "concurrency", limit)
-	}
+	q, err := m.Store.ConfigureQueue(r.Context(), r.PathValue("project"), name, change)
 	// 22P02: not a uuid; 23503: no such project.
 	if pgErr := (*pgconn.PgError)(nil); errors.As(err, &pgErr) && (pgErr.Code == "22P02" || pgErr.Code == "23503") {
 		writeError(w, http.StatusNotFound, "not_found", "project not found")
@@ -312,7 +300,23 @@ func (m *manage) putQueue(w http.ResponseWriter, r *http.Request) {
 		internalError(w, m.Logger, err)
 		return
 	}
+	m.audit(r, "queue limits set", "project", r.PathValue("project"), "queue", name,
+		"concurrency", limitText(q.Concurrency), "key_concurrency", limitText(q.KeyConcurrency), "rate_limit", rateText(q))
 	writeJSON(w, http.StatusOK, q)
+}
+
+func limitText(n *int) string {
+	if n == nil {
+		return "none"
+	}
+	return strconv.Itoa(*n)
+}
+
+func rateText(q queue.Queue) string {
+	if q.RateLimit == nil {
+		return "none"
+	}
+	return fmt.Sprintf("%d per %dms", *q.RateLimit, *q.RatePeriodMS)
 }
 
 func (m *manage) listSchedules(w http.ResponseWriter, r *http.Request) {

@@ -145,7 +145,25 @@ func TestQueueAPI(t *testing.T) {
 	if status, q := call(t, srv, key, "PUT", "/v1/queues/ai.task", `{"concurrency":null}`); status != 200 || q["concurrency"] != nil {
 		t.Fatalf("unset: %d %v", status, q)
 	}
-	for body, want := range map[string]int{`{"concurrency":0}`: 400, `{"limit":2}`: 400} {
+	if status, j := call(t, srv, key, "POST", "/v1/jobs", `{"queue":"ai.task","payload":{},"concurrency_key":"office:1"}`); status != 201 || j["concurrency_key"] != "office:1" {
+		t.Fatalf("enqueue with key: %d %v", status, j)
+	}
+	if status, _ := call(t, srv, key, "POST", "/v1/jobs", `{"queue":"ai.task","payload":{},"concurrency_key":""}`); status != 400 {
+		t.Fatalf("empty key: %d, want 400", status)
+	}
+	// Each field changes alone; the others stay.
+	call(t, srv, key, "PUT", "/v1/queues/ai.task", `{"key_concurrency":1,"rate_limit":{"limit":60,"period_ms":60000}}`)
+	if status, q := call(t, srv, key, "PUT", "/v1/queues/ai.task", `{"concurrency":3}`); status != 200 ||
+		q["concurrency"] != float64(3) || q["key_concurrency"] != float64(1) || q["rate_limit"] != float64(60) || q["rate_period_ms"] != float64(60000) {
+		t.Fatalf("partial change: %d %v", status, q)
+	}
+	if _, q := call(t, srv, key, "PUT", "/v1/queues/ai.task", `{"rate_limit":null}`); q["rate_limit"] != nil || q["key_concurrency"] != float64(1) {
+		t.Fatalf("remove rate: %v", q)
+	}
+	for body, want := range map[string]int{
+		`{"concurrency":0}`: 400, `{"limit":2}`: 400, `[]`: 400,
+		`{"key_concurrency":"1"}`: 400, `{"rate_limit":{"limit":5,"period_ms":10}}`: 400, `{"rate_limit":5}`: 400,
+	} {
 		if status, _ := call(t, srv, key, "PUT", "/v1/queues/ai.task", body); status != want {
 			t.Errorf("%s: %d, want %d", body, status, want)
 		}

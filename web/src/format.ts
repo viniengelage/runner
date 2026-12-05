@@ -36,3 +36,13 @@ export const stamp = (iso: string | null) => (iso ? full.format(new Date(iso)).r
 
 /** First and last 4 hex digits of a uuid: "0193a2f4…c1e8". */
 export const shortId = (id: string) => `${id.slice(0, 8)}…${id.slice(-4)}`;
+
+// rateLabel reads a token bucket the way people say it: "60 por minuto".
+export function rateLabel(limit: number, periodMs: number): string {
+  const units: [number, string][] = [[86_400_000, 'dia'], [3_600_000, 'hora'], [60_000, 'minuto'], [1000, 'segundo']];
+  for (const [ms, name] of units) {
+    if (periodMs === ms) return `${n(limit)} por ${name}`;
+    if (periodMs % ms === 0) return `${n(limit)} a cada ${periodMs / ms} ${name}s`;
+  }
+  return `${n(limit)} a cada ${periodMs} ms`;
+}
