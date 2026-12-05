@@ -5,7 +5,7 @@ O painel segue o sistema do Lastro (`~/Projects/pbo/design/design-system.md` e a
 Canvas: `design/Runner.fig`.
 - `00 · Fundamentos`: a coleção de cores `Runner · Cores` (modos Claro e Escuro) e os estilos `texto/…`.
 - `00 · Ícones`: os 45 ícones do Lastro como componentes `Ícone/<nome>`.
-- `01 · Visão geral`, `02 · Jobs`, `03 · Filas e agendamentos`.
+- `01 · Visão geral`, `02 · Jobs`, `03 · Filas e agendamentos`, `04 · Projetos`, `05 · Entrar`.
 
 ## Cor de marca: roxo
 
@@ -50,8 +50,18 @@ O info é azul-petróleo para não se confundir com o roxo da marca.
 | Jobs com a folha de um job que falhou | `exports/02-jobs-detalhe.png` |
 | Filas: ocupação do limite, fila, retry, falhas e "Alterar" | `exports/03-filas.png` |
 | Agendamentos: só leitura (o app declara pelo SDK), próximo e último disparo | `exports/03-agendamentos.png` |
+| Filas · folha "Limite de concorrência" (sem limite / no máximo N, com o efeito previsto) | `exports/03-filas-limite.png` |
+| Projetos: endpoint de cada um, simulado e sem endpoint, e os comandos do terminal | `exports/04-projetos.png` |
+| Entrar (claro, escuro e senha incorreta) | `exports/05-entrar.png`, `exports/05-entrar-erro.png` |
 
-### Decisões desta rodada
+### Decisões da rodada de autenticação
+
+- **O rodapé do menu tem o usuário** (iniciais, nome, e-mail) e o botão Sair, abaixo das instâncias, em todas as telas.
+- **Entrar é uma coluna centralizada, sem o painel lateral do Lastro.** O painel é uma ferramenta interna, e quem chega nele já sabe o que é.
+- **Não há cadastro nem "esqueci a senha" na tela.** Quem tem acesso ao servidor cria e troca senhas com `runner user …`, e a tela de entrar ensina o comando.
+- **Projetos continua só leitura no painel.** A API key aparece uma vez, no terminal, e nunca passa pelo navegador.
+
+### Decisões da primeira rodada
 
 - **Agendamentos é só leitura.** Quem declara é o app (`syncSchedules`). Editar pelo painel criaria duas fontes da verdade, e o próximo sync do app desfaria a mudança.
 - **O limite da fila pode ser alterado pelo painel** ("Alterar"), porque o runner aceita `PUT /v1/queues/{name}` de qualquer lado e a última escrita vale. A nota abaixo da tabela avisa isso.
@@ -59,8 +69,8 @@ O info é azul-petróleo para não se confundir com o roxo da marca.
 
 ## Ainda falta
 
-- A folha de "Alterar limite" (sem limite / no máximo N) e a de um agendamento.
-- Projetos: criar, mostrar a API key uma única vez, endpoint e secret.
+- A folha de um agendamento (hoje a linha leva direto ao último job).
+- O item "Configurações" do menu ainda não tem tela; o painel não o mostra.
 - Estados vazios de Jobs, Filas e Agendamentos (só a visão geral tem).
 - Componentes em `00 · Componentes` (pílula, item de menu, linha de tabela, folha), para as telas usarem instâncias.
 - No canvas, a SN Pro desenha `=>` como a ligadura `⇒` nos blocos de código. No código do painel, use `font-variant-ligatures: none` nos blocos de código.
