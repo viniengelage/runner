@@ -1,0 +1,39 @@
+---
+title: Instalação
+description: Imagem Docker, binário ou código-fonte.
+---
+
+O runner precisa de um **Postgres 18+**. Ele cria as tabelas num schema próprio (`runner`, ou o de `RUNNER_SCHEMA`) e aplica as migrations ao iniciar, então pode dividir um Postgres que você já tem.
+
+## Docker
+
+```sh
+docker run -e DATABASE_URL=postgres://... -p 8080:8080 ghcr.io/viniengelage/runner:latest
+```
+
+Imagens para linux amd64 e arm64, com tags por versão (`1.2.3`, `1.2`) e `latest`. Um exemplo com Compose está em [Primeiros passos](/docs/comecar).
+
+## Binário
+
+Baixe o `.tar.gz` da sua plataforma (linux e macOS, amd64 e arm64) na página de releases do GitHub, confira com o `checksums.txt` e rode:
+
+```sh
+runner version
+DATABASE_URL=postgres://... runner serve
+```
+
+## Do código
+
+Requer Go 1.27+.
+
+```sh
+git clone https://github.com/viniengelage/runner && cd runner
+make dev   # Postgres no Docker, migrations e o runner em :8080
+```
+
+## Em produção
+
+- **Várias instâncias** apontando para o mesmo banco funcionam sem configuração extra. Veja [Como funciona](/docs/como-funciona#várias-instâncias).
+- **Desligamento gracioso:** no `SIGTERM`, o runner para de pegar jobs e espera os que estão rodando por até `RUNNER_SHUTDOWN_TIMEOUT`. Os que não terminarem voltam à fila pelo lease.
+- **Saúde:** `GET /health` responde `200` com o banco acessível; `runner health` faz o mesmo pela linha de comando (útil em `HEALTHCHECK`).
+- **TLS:** ponha um proxy na frente. O cookie do painel sai com `Secure` quando o proxy manda `X-Forwarded-Proto: https`.

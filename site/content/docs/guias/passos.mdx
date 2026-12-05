@@ -1,0 +1,53 @@
+---
+title: Passos duráveis
+description: Fluxos longos que sobrevivem a falhas, deploys e esperas de dias.
+---
+
+Um job que "busca dados, cobra, espera um dia e manda o lembrete" volta do começo se falhar no meio, e cobra de novo. Com passos, cada etapa roda uma vez e tem o resultado guardado no runner:
+
+```ts
+'report.build': async ({ officeId }, job) => {
+  const rows = await job.step.run('fetch', () => loadRows(officeId));
+  await job.step.run('charge', () => billing.charge(officeId, rows.length));
+  await job.step.sleep('cool-down', 24 * 3600_000);
+  await job.step.run('follow-up', () => remind(officeId));
+},
+```
+
+Se `charge` falhar, o retry pula `fetch` (o resultado vem do runner) e tenta só `charge`. Se o app reiniciar durante o `sleep`, o processo novo continua em `follow-up`.
+
+## As ferramentas
+
+| | |
+|---|---|
+| `job.step.run(id, fn)` | Roda `fn` uma vez e guarda o retorno. Uma exceção retenta só este passo. |
+| `job.step.sleep(id, ms)` | Pausa o job sem segurar worker nem conexão. |
+| `job.step.sleepUntil(id, date)` | Pausa até uma data. |
+
+## Como funciona
+
+O handler é chamado de novo a cada passo novo:
+
+1. A requisição traz os passos já concluídos e seus resultados.
+2. `step.run` de um passo concluído devolve o resultado guardado sem rodar `fn`.
+3. O primeiro passo novo roda, e a chamada termina ali: o SDK responde com o resultado e o runner grava.
+4. O runner chama de novo na hora (ou no fim do `sleep`), agora com mais um passo concluído.
+5. Quando o handler chega ao fim, o job fica `completed`.
+
+O registro do passo é cercado como o fim de uma tentativa: uma chamada antiga, de uma instância que congelou, não consegue gravar.
+
+## Regras
+
+- **Ids únicos e estáveis.** Renomear um passo de um fluxo em andamento faz ele rodar de novo. O mesmo id duas vezes no job é um erro final.
+- **Efeitos só dentro dos passos.** O código fora de `step.run` roda em toda chamada.
+- **Resultados passam por JSON**: uma `Date` volta como string. Até 1 MiB por resultado e 1000 passos por job.
+- **Tentativas contam por passo.** `maxAttempts: 3` dá três tentativas a cada passo, e `job.attempt` é a do passo atual.
+- **`Promise.all` funciona, mas em sequência**: um passo novo por chamada.
+
+<Callout title="Ainda pelo menos uma vez">
+  Se o app morrer depois do efeito e antes de responder, aquele passo roda de novo. Os passos reduzem o que se repete de "o job todo" para "um passo"; para efeitos críticos, mantenha a idempotência dentro do passo.
+</Callout>
+
+## No painel
+
+A ficha do job lista os passos com seus resultados, o sono em andamento ("Dormindo até…") e cada chamada ao app.

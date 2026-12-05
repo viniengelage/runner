@@ -62,3 +62,13 @@ jobs:
       # The compiled dashboard is committed: fail if it is stale.
       - run: bun run build --check
         working-directory: web
+
+  site:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: oven-sh/setup-bun@v2
+      - run: bun install --frozen-lockfile
+        working-directory: site
+      - run: bun run build
+        working-directory: site

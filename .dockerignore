@@ -6,3 +6,6 @@ sdks
 **/node_modules
 .DS_Store
 .claude
+site
+web
+design

@@ -1,0 +1,50 @@
+---
+title: API HTTP
+description: Os endpoints /v1, autenticados pela API key do projeto.
+---
+
+Toda chamada leva `Authorization: Bearer <API key>` (de `runner project create`). Cada key só enxerga os jobs, filas e schedules do próprio projeto. Corpos em JSON.
+
+## Endpoints
+
+| | |
+|---|---|
+| `POST /v1/jobs` | Enfileira um job. `201` com o job; `200` quando devolve um existente (idempotência ou deduplicação). |
+| `GET /v1/jobs/{id}` | O job, com estado, tentativas e último erro. |
+| `POST /v1/jobs/{id}/cancel` | Cancela um job `pending` ou `running`. |
+| `POST /v1/jobs/{id}/retry` | Mais uma tentativa, agora, para um job `failed` ou `cancelled`. |
+| `GET /v1/queues` | Os limites configurados. |
+| `PUT /v1/queues/{name}` | Muda os limites da fila. Só os campos enviados mudam. |
+| `GET /v1/schedules` | Os schedules do projeto. |
+| `GET /v1/schedules/{key}` | Um schedule, com o próximo disparo. |
+| `PUT /v1/schedules/{key}` | Cria (`201`) ou substitui (`200`). |
+| `DELETE /v1/schedules/{key}` | Remove (`204`). Os jobs já criados continuam. |
+| `GET /health` | `200` se o banco responde. Sem autenticação. |
+| `GET /metrics` | Prometheus. Veja [Métricas](/docs/operacao/metricas). |
+
+## Enfileirar
+
+```http
+POST /v1/jobs
+Authorization: Bearer rk_...
+Idempotency-Key: invoice-42-submit
+
+{"queue": "invoices.submit", "payload": {"id": 42}, "max_attempts": 5}
+```
+
+`queue`: letras minúsculas, dígitos, `.`, `_` e `-`, até 64 caracteres (padrão `default`). `payload`: qualquer JSON. As outras opções estão no [protocolo](/docs/referencia/protocolo#opções-por-job).
+
+## Erros
+
+```json
+{ "error": { "code": "invalid_options", "message": "send run_at or delay_ms, not both" } }
+```
+
+| Status | `code` | |
+|---|---|---|
+| `400` | `invalid_body`, `invalid_queue`, `invalid_options` | O pedido não é válido. A mensagem diz o quê. |
+| `401` | `unauthorized` | Sem API key, ou key inválida. |
+| `404` | `not_found` | O job não existe neste projeto. |
+| `409` | `idempotency_key_reused` | A chave já foi usada com outra fila ou outro payload. |
+| `409` | `invalid_state` | Cancelar ou retentar um job no estado errado. |
+| `503` | `database_unavailable` | O runner não alcança o Postgres. Seguro retentar. |

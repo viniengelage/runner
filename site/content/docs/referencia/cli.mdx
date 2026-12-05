@@ -1,0 +1,33 @@
+---
+title: Linha de comando
+description: Os comandos do binário runner.
+---
+
+Todos leem `DATABASE_URL` e `RUNNER_SCHEMA` do ambiente.
+
+| Comando | |
+|---|---|
+| `runner serve` | Aplica as migrations e sobe a API, o painel, os workers e o agendador. |
+| `runner migrate` | Só aplica as migrations. |
+| `runner health` | Sai com 0 se o runner local responde (para `HEALTHCHECK`). |
+| `runner version` | A versão do binário. |
+
+## Projetos
+
+| Comando | |
+|---|---|
+| `runner project create <slug> [nome] [--endpoint URL]` | Cria o projeto e imprime a API key, uma única vez, no stdout (`KEY=$(runner project create ...)`). |
+| `runner project endpoint <slug> <url>` | Muda o endpoint de entrega. |
+| `runner project secret <slug>` | Imprime o segredo de assinatura. |
+
+O endpoint especial `simulate://` usa um handler falso que lê `sleep_ms`, `fail` e `panic` do payload. Serve para testar o runner sem um app.
+
+## Usuários do painel
+
+| Comando | |
+|---|---|
+| `runner user add <email> [nome] [--role viewer\|operator] [--password-stdin]` | Cria a conta. Sem `--password-stdin`, gera e imprime a senha. |
+| `runner user role <email> <papel>` | Muda o papel. |
+| `runner user password <email> [--password-stdin]` | Troca a senha e encerra as sessões. |
+| `runner user list` | Lista as contas e papéis. |
+| `runner user remove <email>` | Remove a conta. |

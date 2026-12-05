@@ -19,6 +19,7 @@
 | `migrations/` | SQL embutido, aplicado em ordem. **Nunca edite uma migração já commitada**: crie outra |
 | `sdks/typescript` | SDK (cliente + handler da Fetch API), sem dependências |
 | `web/` | painel em Preact (decisão 009). `bun run build` gera `internal/dashboard/static/`, que é commitado |
+| `site/` | site de docs (Fumadocs, export estático), fora da imagem. O protocolo vem de `docs/protocol.md` por include |
 | `design/` | `Runner.fig` (OpenPencil) e `design-system.md`: as telas e os tokens que o painel segue |
 | `docs/protocol.md` | contrato HTTP, fonte de verdade para SDKs |
 | `docs/decisions/`, `docs/notes/` | o porquê de cada fase e o que os laboratórios mostraram |
@@ -39,6 +40,7 @@ make db                                   # Postgres de dev (porta 5434)
 gofmt -l . && go vet ./... && make test   # go test -race; precisa do banco
 (cd sdks/typescript && bun test && bunx tsc --noEmit)
 (cd web && bunx tsc --noEmit && bun run build --check)   # painel compilado e commitado em dia
+(cd site && bun run build)                # site de docs
 ```
 
 Para comportamento entre processos (crash, várias instâncias), use os laboratórios em `scripts/lab-*.sh`.

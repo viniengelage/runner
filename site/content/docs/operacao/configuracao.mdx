@@ -1,0 +1,20 @@
+---
+title: Configuração
+description: Variáveis de ambiente.
+---
+
+| Variável | Padrão | |
+|---|---|---|
+| `DATABASE_URL` | | Postgres 18+. Obrigatória. |
+| `RUNNER_SCHEMA` | `runner` | Schema das tabelas. Permite dividir um Postgres existente, ou rodar vários runners isolados no mesmo banco. |
+| `RUNNER_HTTP_ADDR` | `:8080` | Endereço da API, do painel e de `/metrics`. |
+| `RUNNER_WORKER_CONCURRENCY` | `10` | Jobs simultâneos por instância. |
+| `RUNNER_POLL_INTERVAL` | `2s` | Busca de reserva com a fila vazia. Jobs novos e retries acordam os workers na hora; o polling cobre atrasos longos e um `LISTEN` caído. |
+| `RUNNER_DISPATCH_TIMEOUT` | `30s` | Quanto esperar a resposta do app, quando o job não define `timeout_ms`. |
+| `RUNNER_LEASE_DURATION` | `30s` | Por quanto tempo um job é do worker sem heartbeat. Se a instância morrer, os jobs dela voltam à fila depois disso. |
+| `RUNNER_SHUTDOWN_TIMEOUT` | `30s` | Quanto esperar pelos jobs em andamento ao desligar. |
+| `RUNNER_METRICS_TOKEN` | | Se definido, `/metrics` exige `Authorization: Bearer <token>`. |
+
+## Concorrência total
+
+A capacidade é `RUNNER_WORKER_CONCURRENCY × instâncias`. Os [limites por fila](/docs/guias/limites) restringem dentro disso. Cada worker ocupado segura uma requisição HTTP aberta ao seu app, não uma conexão do banco.

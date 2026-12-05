@@ -1,0 +1,36 @@
+---
+title: Métricas
+description: /metrics no formato Prometheus e alertas sugeridos.
+---
+
+`GET /metrics` responde no formato de texto do Prometheus. Com `RUNNER_METRICS_TOKEN` definido, exige `Authorization: Bearer <token>`.
+
+| Métrica | Tipo | Origem |
+|---|---|---|
+| `runner_job_attempts_total{queue,outcome}` | counter | esta instância: `completed`, `retried`, `failed`, `discarded`, `step` |
+| `runner_job_duration_seconds{queue}` | histogram | esta instância, do claim ao resultado |
+| `runner_worker_busy`, `runner_worker_capacity` | gauge | esta instância |
+| `runner_jobs{project,queue,state}` | gauge | banco: prontos, rodando e falhas finais |
+| `runner_jobs_scheduled{project,queue}` | gauge | banco: pendentes que ainda não venceram |
+| `runner_queue_oldest_ready_seconds{project,queue}` | gauge | banco: há quanto tempo espera o job pronto mais antigo |
+| `runner_build_info{version}` | gauge | a versão em execução |
+
+As métricas do banco são as mesmas em todas as instâncias: some as de instância com `sum`, e as de banco com `max by (project, queue)`. Elas só leem estados com índice parcial, então a coleta continua barata com milhões de jobs concluídos.
+
+## Alertas sugeridos
+
+```txt
+# a fila está atrasando: o job pronto mais antigo espera há mais de 5 min
+max by (project, queue) (runner_queue_oldest_ready_seconds) > 300
+
+# falhas finais aumentando
+max by (project, queue) (runner_jobs{state="failed"})
+  - max by (project, queue) (runner_jobs{state="failed"} offset 1h) > 0
+
+# workers saturados
+sum(runner_worker_busy) / sum(runner_worker_capacity) > 0.9
+```
+
+<Callout type="warn" title="PgBouncer">
+  Os avisos entre instâncias usam `LISTEN`, que precisa de uma conexão de sessão. Atrás de um PgBouncer em modo *transaction*, o runner continua funcionando, mas no ritmo do polling.
+</Callout>

@@ -1,0 +1,115 @@
+---
+title: Primeiros passos
+description: Do zero ao primeiro job em cinco minutos.
+---
+
+<Steps>
+<Step>
+
+### Suba o runner e um Postgres
+
+O runner precisa de um Postgres 18 ou mais novo. Com Docker Compose:
+
+```yaml title="compose.yml"
+services:
+  postgres:
+    image: postgres:18-alpine
+    environment:
+      POSTGRES_USER: runner
+      POSTGRES_PASSWORD: runner
+    volumes: [pgdata:/var/lib/postgresql]
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U runner"]
+      interval: 2s
+  runner:
+    image: ghcr.io/viniengelage/runner:latest
+    restart: unless-stopped
+    environment:
+      DATABASE_URL: postgres://runner:runner@postgres:5432/runner?sslmode=disable
+    ports: ["8080:8080"]
+    depends_on:
+      postgres: { condition: service_healthy }
+volumes:
+  pgdata:
+```
+
+```sh
+docker compose up -d
+```
+
+As migrations rodam sozinhas ao iniciar. Outras formas de instalar: [Instalação](/docs/operacao/instalar).
+
+</Step>
+<Step>
+
+### Crie uma conta no painel
+
+```sh
+docker compose exec runner runner user add voce@empresa.com "Seu Nome"
+```
+
+A senha é gerada e impressa uma vez. O painel fica em `http://localhost:8080`.
+
+</Step>
+<Step>
+
+### Crie um projeto
+
+Um projeto é um app que recebe jobs. Ele tem uma API key (para enfileirar) e um segredo (para verificar a assinatura das entregas).
+
+```sh
+docker compose exec runner runner project create meu-app --endpoint http://host.docker.internal:3000/jobs
+# imprime a API key, uma única vez
+
+docker compose exec runner runner project secret meu-app
+```
+
+</Step>
+<Step>
+
+### Instale o SDK e receba jobs
+
+```sh
+bun add runner-sdk   # ou npm install runner-sdk
+```
+
+```ts title="app.ts"
+import { createRunner } from 'runner-sdk';
+
+type Queues = { 'email.send': { to: string } };
+
+const runner = createRunner<Queues>({
+  url: 'http://localhost:8080',
+  apiKey: process.env.RUNNER_API_KEY!,
+  signingSecret: process.env.RUNNER_SIGNING_SECRET!,
+});
+
+Bun.serve({
+  port: 3000,
+  fetch: runner.handler({
+    'email.send': async ({ to }, job) => {
+      console.log(`enviando para ${to} (tentativa ${job.attempt})`);
+    },
+  }),
+});
+
+await runner.enqueue('email.send', { to: 'ana@exemplo.com' });
+```
+
+```sh
+RUNNER_API_KEY=... RUNNER_SIGNING_SECRET=... bun app.ts
+```
+
+O job aparece no painel, é entregue em `POST /jobs` e fica como **Concluído**.
+
+</Step>
+</Steps>
+
+## Próximos passos
+
+<Cards>
+  <Card title="Como funciona" href="/docs/como-funciona" />
+  <Card title="Enfileirar jobs" href="/docs/guias/enfileirar" />
+  <Card title="Receber jobs" href="/docs/guias/receber" />
+  <Card title="Configuração" href="/docs/operacao/configuracao" />
+</Cards>

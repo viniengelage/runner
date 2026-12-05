@@ -1,0 +1,36 @@
+@import 'tailwindcss';
+@import 'fumadocs-ui/css/neutral.css';
+@import 'fumadocs-ui/css/preset.css';
+
+/* Brand tokens from design/design-system.md: purple only for primary action,
+   active item, focus and links. */
+:root {
+  --color-fd-primary: #6d28d9;
+  --color-fd-primary-foreground: #ffffff;
+  --color-fd-ring: #7c3aed;
+}
+.dark {
+  --color-fd-primary: #c4b5fd;
+  --color-fd-primary-foreground: #1a1033;
+  --color-fd-ring: #a78bfa;
+}
+
+/* SN Pro draws => as a ligature; code must show what you type. */
+pre,
+code {
+  font-variant-ligatures: none;
+}
+
+/* The protocol page includes docs/protocol.md, whose own h1 repeats the page title. */
+.prose > h1:first-child {
+  display: none;
+}
+
+html {
+  scrollbar-gutter: stable;
+}
+
+html > body[data-scroll-locked] {
+  margin-right: 0px !important;
+  --removed-body-scroll-bar-size: 0px !important;
+}

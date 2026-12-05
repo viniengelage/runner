@@ -1,0 +1,24 @@
+---
+title: Migrando do pg-boss
+description: O que muda e a tradução de cada chamada.
+---
+
+A maior diferença: no pg-boss, um processo seu **puxa** jobs do Postgres. No runner, o runner **chama** o seu app por HTTP. O "worker" vira um endpoint (`Bun.serve`, uma rota do Next.js), e a concorrência passa a ser controlada no runner.
+
+| pg-boss | runner-sdk |
+|---|---|
+| `boss.send(q, data, { retryLimit: 3, retryDelay: 5, expireInSeconds: 600 })` | `runner.enqueue(q, data, { maxAttempts: 4, retryDelayMs: 5000, timeoutMs: 600_000 })` |
+| `boss.sendAfter(q, data, opts, date)` | `runner.enqueue(q, data, { runAt: date })` |
+| `boss.schedule(q, cron, data, { tz, key })` | `runner.schedule(key, { queue: q, cron, timezone: tz, payload: data })` |
+| `getSchedules` + `unschedule` em loop | `runner.syncSchedules(prefix, wanted)` |
+| `singletonKey` (+ `singletonSeconds`) | `{ dedupKey }` (+ `dedupWindowMs`) |
+| `boss.work(q, { localConcurrency: 2 }, fn)` | `runner.setConcurrency(q, 2)` + `runner.handler({ [q]: fn })` |
+| `throw` para retentar | `throw` (500); `PermanentError` para não retentar |
+
+## Diferenças que importam
+
+- **`retryLimit` conta retries; `maxAttempts` conta tentativas.** `retryLimit: 3` é `maxAttempts: 4`.
+- **O backoff é sempre exponencial com jitter.** Não há delay fixo.
+- **Um job por requisição.** O `batchSize` não existe.
+- **O limite de concorrência é global**, não por processo.
+- **O id do job é a chave de idempotência** no handler, como no pg-boss.

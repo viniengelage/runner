@@ -2,7 +2,7 @@
 
 Este é o contrato entre o runner e o app que executa os jobs. Ele é o produto: o SDK TypeScript é só o primeiro cliente, e qualquer linguagem que siga este documento funciona.
 
-> Versão 1 (fases 2 e 3). Mudar o formato da assinatura ou do envelope é uma mudança incompatível.
+> Versão 1. Campos novos (como `steps`) são aditivos: um app que não os conhece continua funcionando. Mudar o formato da assinatura ou dos campos existentes é uma mudança incompatível.
 
 ## Visão geral
 

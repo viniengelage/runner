@@ -1,0 +1,34 @@
+---
+title: Painel e usuários
+description: O que o painel mostra e como criar contas.
+---
+
+Em `http://<runner>:8080/`: visão geral ao vivo, jobs (com payload, tentativas, passos e "Tentar de novo"), filas (com limites editáveis), agendamentos e projetos, em tema claro e escuro.
+
+## Contas
+
+As contas são criadas pela linha de comando; não há cadastro aberto.
+
+```sh
+runner user add ana@empresa.com "Ana Souza"     # senha gerada, mostrada uma vez
+runner user add bia@empresa.com --role viewer   # só leitura
+runner user role bia@empresa.com operator
+runner user password ana@empresa.com            # nova senha; encerra as sessões
+runner user list
+runner user remove ana@empresa.com
+```
+
+No Docker: `docker compose exec runner runner user add ...`. Para escolher a senha, passe `--password-stdin`.
+
+## Papéis
+
+| Papel | Pode |
+|---|---|
+| `operator` (padrão) | tudo: tentar de novo, cancelar, mudar limites |
+| `viewer` | ver tudo, sem mudar nada |
+
+## Segurança
+
+- Sessão por cookie `HttpOnly` e `SameSite=Strict`, com proteção contra requisições de outra origem.
+- Depois de 10 senhas erradas para um e-mail, o login espera 15 minutos. O limite vale entre todas as instâncias.
+- Senhas guardadas com PBKDF2-SHA256 e sal por usuário.

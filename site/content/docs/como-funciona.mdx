@@ -1,0 +1,49 @@
+---
+title: Como funciona
+description: O caminho de um job, do enqueue à resposta do app.
+---
+
+```
+app ──POST /v1/jobs (API key)──▶ runner ──grava──▶ Postgres
+                                   │
+                    worker pega o job (SKIP LOCKED)
+                                   │
+app ◀──POST <endpoint> (assinado)──┘
+    └── 2xx = concluído · outro status, erro de rede ou timeout = falhou
+```
+
+1. **Enfileirar.** O seu app chama `POST /v1/jobs` (ou `runner.enqueue`). O job vira uma linha na tabela `jobs`, em `pending`, com `run_at` igual a agora ou à data pedida.
+2. **Reservar.** Cada instância do runner tem um pool de workers. Eles reservam jobs vencidos com `SELECT ... FOR UPDATE SKIP LOCKED`: duas instâncias nunca pegam o mesmo job, e nenhuma espera pela outra. Os limites da fila (concorrência, rate limit) são conferidos na mesma transação.
+3. **Entregar.** O worker faz um `POST` no endpoint do projeto com o envelope do job, assinado com HMAC. Enquanto espera, renova o **lease** do job a cada poucos segundos.
+4. **Registrar.** A resposta do app decide o próximo estado: `2xx` conclui, `5xx`/`408`/`429` agenda um retry com backoff, outro `4xx` falha de vez. Cada tentativa fica em `job_attempts`.
+
+## Estados
+
+```
+pending ──▶ running ──▶ completed
+   ▲           │
+   └── retry ──┤ (falha retentável e ainda há tentativas)
+               ├──▶ failed      (sem tentativas ou falha final)
+               └──▶ cancelled
+```
+
+## Quando algo dá errado
+
+| Situação | O que acontece |
+|---|---|
+| O app responde `500` | Retry com backoff exponencial e jitter, até `max_attempts`. |
+| O app não responde no timeout | Retry. O app pode ter feito o trabalho: por isso a idempotência. |
+| A instância do runner morre no meio | O lease vence (30 s) e o reaper de qualquer outra instância devolve o job à fila. |
+| Uma instância congela e volta depois | O resultado dela é descartado: cada tentativa leva um token de fencing (`attempts`), e só a tentativa atual consegue gravar. |
+| O Postgres reinicia | Os workers reconectam; nada se perde, porque o estado está todo no banco. |
+
+## Várias instâncias
+
+Rode quantas quiser apontando para o mesmo Postgres. Não há líder nem coordenação fora do banco:
+
+- a reserva usa `SKIP LOCKED`;
+- o cron usa trava por linha mais uma idempotency key por disparo, então cada horário vira um job só;
+- os limites de fila contam os jobs de todas as instâncias;
+- jobs novos acordam os workers de outras instâncias por `LISTEN/NOTIFY`, com polling como reserva.
+
+O porquê de cada escolha está nas decisões do repositório (`docs/decisions`).

@@ -1,0 +1,36 @@
+---
+title: Limites por fila
+description: Concorrência, concorrência por chave e rate limit, somando todas as instâncias.
+---
+
+```ts
+await runner.setConcurrency('invoices.submit', 2);
+
+await runner.configureQueue('ai.generate', {
+  concurrency: 10,                            // no máximo 10 rodando
+  keyConcurrency: 1,                          // 1 por concurrencyKey de cada vez
+  rateLimit: { limit: 60, periodMs: 60_000 }, // no máximo 60 iniciados por minuto
+});
+
+await runner.enqueue('ai.generate', { officeId: 42 }, { concurrencyKey: 'office:42' });
+```
+
+Todos os limites valem **para o conjunto das instâncias do runner**, não por processo. Três instâncias com `concurrency: 2` rodam 2 jobs da fila, não 6.
+
+| Limite | |
+|---|---|
+| `concurrency` | No máximo N jobs da fila rodando ao mesmo tempo. |
+| `keyConcurrency` | No máximo N rodando **por `concurrencyKey`**. Serve para "um job por cliente de cada vez" sem uma fila por cliente. Jobs sem chave só respeitam os outros limites. |
+| `rateLimit` | No máximo `limit` jobs **iniciados** a cada `periodMs`. É um token bucket: aceita rajadas de até `limit` e repõe aos poucos. Retries também gastam. |
+
+Só os campos passados mudam; `null` remove um limite. A fila não precisa existir antes. No painel, em **Filas**, um operador pode mudar os limites na hora.
+
+## Justiça entre filas
+
+Entre filas sem limite, o runner pega jobs em **rodízio**: o mais antigo de cada fila, depois o segundo de cada uma, e assim por diante. Uma fila com 100 mil jobs acumulados não faz outra esperar por eles.
+
+## Quando usar cada um
+
+- **API de terceiros com cota** ("60 por minuto"): `rateLimit`.
+- **Recurso que aguenta pouca carga** (um banco legado, um modelo local): `concurrency`.
+- **Um cliente não pode tomar a fila** ou **dois jobs do mesmo registro não podem rodar juntos**: `keyConcurrency` com `concurrencyKey`.

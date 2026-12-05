@@ -1,0 +1,71 @@
+---
+title: Enfileirar jobs
+description: O cliente tipado do SDK e as opções de cada job.
+---
+
+## O cliente
+
+```ts
+import { createRunner } from 'runner-sdk';
+
+type Queues = {
+  'email.send': { to: string; template: 'welcome' | 'reminder' };
+  'invoices.submit': { invoiceId: string };
+};
+
+export const runner = createRunner<Queues>({
+  url: process.env.RUNNER_URL!,
+  apiKey: process.env.RUNNER_API_KEY!,             // runner project create <slug>
+  signingSecret: process.env.RUNNER_SIGNING_SECRET!, // runner project secret <slug>
+});
+```
+
+O tipo `Queues` liga o nome de cada fila ao formato do payload: `enqueue` e `handler` ficam checados de ponta a ponta. O SDK não tem dependências e roda em Bun, Node 20+, Deno e Cloudflare Workers.
+
+## Enfileirar
+
+```ts
+const job = await runner.enqueue('email.send', { to, template: 'welcome' }, {
+  idempotencyKey: `welcome:${userId}`,
+  maxAttempts: 5,
+});
+```
+
+| Opção | Padrão | |
+|---|---|---|
+| `maxAttempts` | `3` | Total de tentativas, a primeira incluída (1 a 100). |
+| `retryDelayMs` | `1000` | Base do backoff exponencial. `0` retenta na hora. |
+| `timeoutMs` | do runner (30 s) | Quanto esperar a resposta do app em cada tentativa. |
+| `runAt` | agora | Não roda antes desta data. Veja [Agendar](/docs/guias/agendar). |
+| `delayMs` | | Atalho para `runAt = agora + delayMs`. |
+| `idempotencyKey` | | A mesma chave devolve o mesmo job, para sempre. |
+| `dedupKey`, `dedupWindowMs` | | Junta pedidos parecidos num job só. Veja [Deduplicação](/docs/guias/deduplicacao). |
+| `concurrencyKey` | | Agrupa jobs para o limite por chave da fila. Veja [Limites](/docs/guias/limites). |
+
+## Retentar o próprio enqueue
+
+Com `idempotencyKey`, o cliente retenta sozinho erros de rede e `5xx`: se a primeira tentativa criou o job e a resposta se perdeu, a segunda devolve o mesmo job. **Sem chave, ele não retenta**, porque repetir poderia criar um segundo job.
+
+<Callout>
+  Use uma chave que identifica a intenção, não o pedido: `invoice:42:submit`, não um UUID gerado na hora.
+</Callout>
+
+## Consultar e controlar
+
+```ts
+const j = await runner.getJob(job.id);   // estado, tentativas, último erro
+await runner.cancel(job.id);             // pending ou running
+await runner.retry(job.id);              // failed ou cancelled: mais uma tentativa, agora
+```
+
+## Sem SDK
+
+É só HTTP:
+
+```sh
+curl -X POST $RUNNER_URL/v1/jobs -H "Authorization: Bearer $KEY" \
+  -H "Idempotency-Key: welcome:42" \
+  -d '{"queue": "email.send", "payload": {"to": "ana@exemplo.com"}, "max_attempts": 5}'
+```
+
+Todos os campos estão na [referência da API](/docs/referencia/api).
