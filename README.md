@@ -112,6 +112,8 @@ runner user remove ana@empresa.com
 | `RUNNER_WORKER_CONCURRENCY` | `10` | Concurrent jobs per instance |
 | `RUNNER_POLL_INTERVAL` | `2s` | Claim polling when the queue is empty. New jobs and retries wake the workers right away (phase 10); polling covers delays over 10 min and a dropped `LISTEN` |
 | `RUNNER_METRICS_TOKEN` | empty | If set, `/metrics` requires `Authorization: Bearer <token>` |
+| `RUNNER_LOG_LEVEL` | `info` | `debug` also logs every completed job |
+| `RUNNER_PPROF_ADDR` | empty | If set (say `127.0.0.1:6060`), serves Go's profiler there, apart from the API (`bench/profile.sh`) |
 | `RUNNER_SHUTDOWN_TIMEOUT` | `30s` | How long to wait for running jobs on shutdown |
 | `RUNNER_DISPATCH_TIMEOUT` | `30s` | How long to wait for the app's response on each job |
 | `RUNNER_LEASE_DURATION` | `30s` | How long a job belongs to a worker without a heartbeat. If the instance dies, its jobs go back to the queue after this. |

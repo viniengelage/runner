@@ -31,21 +31,42 @@ import (
 //  3. Take at most what the limits allow: concurrency - running, the rate
 //     tokens left, and per key key_concurrency - running with that key.
 //
-// Unlimited queues skip all that and use the single-statement claim.
+// Unlimited queues skip all that and use the single-statement claim. When no
+// queue has a limit at all, so does the whole claim: one statement, no
+// transaction around it, one round trip instead of four.
 func (s *Store) Claim(ctx context.Context, workerID string, limit int, lease time.Duration) ([]Job, error) {
+	managed, err := s.anyManaged(ctx)
+	if err != nil {
+		return nil, err
+	}
+	if !managed {
+		// Safe even when the answer is stale and a queue got a limit since:
+		// claimInTurns leaves managed queues out on its own, so their jobs
+		// only wait until the next check (TestNewLimitHoldsBeforeRecheck).
+		claimed, err := claimInTurns(ctx, s.pool, limit, workerID, lease)
+		if len(claimed) > 0 {
+			s.hub.Publish(notify.Changed)
+		}
+		return claimed, err
+	}
+
 	var claimed []Job
 	var nextToken time.Time
-	err := pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
-		// 1. Lock managed queues that have something due.
+	err = pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
+		// 1. Lock managed queues that have something due. The check for due
+		// jobs is a scalar subquery on purpose: written as EXISTS, the planner
+		// turns it into a join that reads every pending job first, so each
+		// claim cost grew with the backlog even with no managed queue at all.
 		rows, err := tx.Query(ctx, `
 			SELECT q.project_id, q.name, q.concurrency, q.key_concurrency,
 			       q.rate_limit, q.rate_period_ms, q.rate_tokens,
 			       extract(epoch FROM now() - q.rate_refilled_at) * 1000 AS since_refill_ms
 			FROM queues q
 			WHERE q.managed
-			  AND EXISTS (SELECT 1 FROM jobs j
-			              WHERE j.project_id = q.project_id AND j.queue = q.name
-			                AND j.state = 'pending' AND j.run_at <= now())
+			  AND (SELECT true FROM jobs j
+			       WHERE j.project_id = q.project_id AND j.queue = q.name
+			         AND j.state = 'pending' AND j.run_at <= now()
+			       LIMIT 1)
 			ORDER BY q.updated_at
 			FOR UPDATE OF q SKIP LOCKED`)
 		if err != nil {
@@ -123,6 +144,29 @@ func (s *Store) Claim(ctx context.Context, workerID string, limit int, lease tim
 		s.hub.Publish(notify.Changed)
 	}
 	return claimed, err
+}
+
+// anyManaged says whether any queue has a limit, asking Postgres at most once
+// per managedTTL. This instance's own ConfigureQueue resets it right away;
+// another instance's change is seen at the next check.
+func (s *Store) anyManaged(ctx context.Context) (bool, error) {
+	s.managedMu.Lock()
+	defer s.managedMu.Unlock()
+	if !s.managedAt.IsZero() && time.Since(s.managedAt) < s.managedTTL {
+		return s.managedAny, nil
+	}
+	var found bool
+	if err := s.pool.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM queues WHERE managed)`).Scan(&found); err != nil {
+		return false, err
+	}
+	s.managedAny, s.managedAt = found, time.Now()
+	return found, nil
+}
+
+func (s *Store) forgetManaged() {
+	s.managedMu.Lock()
+	s.managedAt = time.Time{}
+	s.managedMu.Unlock()
 }
 
 type managedQueue struct {
@@ -204,7 +248,7 @@ func claimFromQueue(ctx context.Context, tx pgx.Tx, q managedQueue, n int, worke
 //   - waiting ranks the oldest jobs of each pair, 4n per pair.
 //   - next locks the best ranked, SKIP LOCKED. The 4n slack lets concurrent
 //     claimers, who rank the same jobs, skip each other's and still fill up.
-func claimInTurns(ctx context.Context, tx pgx.Tx, n int, workerID string, lease time.Duration) ([]Job, error) {
+func claimInTurns(ctx context.Context, tx Querier, n int, workerID string, lease time.Duration) ([]Job, error) {
 	rows, err := tx.Query(ctx, `
 		WITH RECURSIVE pairs AS (
 			(SELECT project_id, queue FROM jobs WHERE state = 'pending' ORDER BY project_id, queue LIMIT 1)
@@ -332,6 +376,7 @@ func (s *Store) ConfigureQueue(ctx context.Context, projectID, name string, c Qu
 	}
 	q, err := pgx.CollectExactlyOneRow(rows, pgx.RowToStructByName[Queue])
 	if err == nil {
+		s.forgetManaged()
 		// A raised limit frees slots for jobs already waiting.
 		s.published(true)
 	}

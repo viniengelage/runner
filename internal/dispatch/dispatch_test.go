@@ -5,9 +5,12 @@ import (
 	"encoding/json"
 	"errors"
 	"io"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"strings"
+	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -36,7 +39,7 @@ func setup(t *testing.T, endpoint string, timeout time.Duration) (*Dispatcher, s
 		t.Fatal(err)
 	}
 	job.Attempts = 1
-	return New(pool, timeout), secret, job
+	return New(pool, timeout, 10), secret, job
 }
 
 func TestDeliversSignedEnvelope(t *testing.T) {
@@ -180,5 +183,46 @@ func TestPerJobTimeout(t *testing.T) {
 	var timeout *TimeoutError
 	if err := d.Handle(t.Context(), job); !errors.As(err, &timeout) || timeout.After != 100*time.Millisecond {
 		t.Fatalf("err = %v, want a 100ms TimeoutError", err)
+	}
+}
+
+// TestReusesConnections: with as many workers as idle connections kept, a
+// steady stream of jobs opens about one connection per worker. Go's default
+// transport keeps 2 per host, so 10 workers open a new one for most jobs.
+func TestReusesConnections(t *testing.T) {
+	var opened atomic.Int64
+	srv := httptest.NewUnstartedServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		time.Sleep(time.Millisecond) // keep the workers overlapping
+		w.WriteHeader(http.StatusNoContent)
+	}))
+	srv.Config.ConnState = func(_ net.Conn, s http.ConnState) {
+		if s == http.StateNew {
+			opened.Add(1)
+		}
+	}
+	srv.Start()
+	defer srv.Close()
+
+	const workers, jobs = 10, 300 // setup makes the dispatcher for 10 workers
+	d, _, job := setup(t, srv.URL, time.Second)
+	var wg sync.WaitGroup
+	next := make(chan struct{}, jobs)
+	for range jobs {
+		next <- struct{}{}
+	}
+	close(next)
+	for range workers {
+		wg.Go(func() {
+			for range next {
+				if err := d.Handle(t.Context(), job); err != nil {
+					t.Error(err)
+					return
+				}
+			}
+		})
+	}
+	wg.Wait()
+	if n := opened.Load(); n > 2*workers {
+		t.Fatalf("%d jobs opened %d connections; with %d workers it should be about %d", jobs, n, workers, workers)
 	}
 }

@@ -17,6 +17,7 @@ O que cada fase construiu e o que os laboratórios mostraram. O porquê de cada 
 | [phase-8](phase-8.pt-BR.md) | SDK TypeScript |
 | [phase-10](phase-10.pt-BR.md) | Tempo real e métricas |
 | [phase-12](phase-12.pt-BR.md) | Passos duráveis |
+| [performance-1](performance-1.pt-BR.md) | Desempenho, rodada 1: profiling do drain, o claim, conclusões em lote |
 | [temporary-dashboard](temporary-dashboard.pt-BR.md) | O painel em HTML único usado nas primeiras fases, e o seu laboratório |
 
 As fases 9 e 11 não têm nota: o porquê está nas decisões 009 e 010.

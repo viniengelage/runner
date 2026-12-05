@@ -11,6 +11,7 @@ import (
 	"io"
 	"net/http"
 	"strconv"
+	"sync"
 	"time"
 
 	"github.com/jackc/pgx/v5/pgxpool"
@@ -61,12 +62,34 @@ type Dispatcher struct {
 	timeout  time.Duration
 	simulate worker.Handler
 	now      func() time.Time
+
+	targetsMu sync.Mutex
+	targets   map[string]cachedTarget // by project id
 }
 
-func New(pool *pgxpool.Pool, timeout time.Duration) *Dispatcher {
+type cachedTarget struct {
+	projects.Target
+	at time.Time
+}
+
+// targetTTL is how long a project's endpoint and secret are reused before
+// being read again: a change made with `runner project endpoint` reaches
+// every instance within this time.
+const targetTTL = time.Second
+
+// New makes a dispatcher for a pool of concurrency workers.
+func New(pool *pgxpool.Pool, timeout time.Duration, concurrency int) *Dispatcher {
+	// http.DefaultTransport keeps 2 idle connections per host. With more
+	// workers than that calling the same app, every round closes the extra
+	// connections and opens new ones: thousands of sockets in TIME_WAIT and a
+	// TCP handshake per job (docs/study chapter 16, step 1).
+	transport := http.DefaultTransport.(*http.Transport).Clone()
+	transport.MaxIdleConnsPerHost = max(concurrency, 2)
+	transport.MaxIdleConns = max(concurrency, transport.MaxIdleConns)
 	return &Dispatcher{
 		pool: pool,
 		client: &http.Client{
+			Transport: transport,
 			// Redirects are not followed: the signature was made for this URL, and
 			// a redirect is more often a misconfigured endpoint (http→https, a
 			// login page) than something the job should go through.
@@ -75,7 +98,28 @@ func New(pool *pgxpool.Pool, timeout time.Duration) *Dispatcher {
 		timeout:  timeout,
 		simulate: worker.Simulate{},
 		now:      time.Now,
+		targets:  map[string]cachedTarget{},
 	}
+}
+
+// target reads where to deliver the project's jobs, at most once per
+// targetTTL. Reading it for every job was a round trip per job that took
+// longer than the query itself (docs/study chapter 16).
+func (d *Dispatcher) target(ctx context.Context, projectID string) (projects.Target, error) {
+	d.targetsMu.Lock()
+	c, ok := d.targets[projectID]
+	d.targetsMu.Unlock()
+	if ok && time.Since(c.at) < targetTTL {
+		return c.Target, nil
+	}
+	t, err := projects.TargetOf(ctx, d.pool, projectID)
+	if err != nil {
+		return t, err
+	}
+	d.targetsMu.Lock()
+	d.targets[projectID] = cachedTarget{t, time.Now()}
+	d.targetsMu.Unlock()
+	return t, nil
 }
 
 const (
@@ -84,9 +128,7 @@ const (
 )
 
 func (d *Dispatcher) Handle(ctx context.Context, job queue.Job) error {
-	// One indexed lookup per job: fine at this scale, and an endpoint change
-	// takes effect on the next job with no cache to invalidate.
-	target, err := projects.TargetOf(ctx, d.pool, job.ProjectID)
+	target, err := d.target(ctx, job.ProjectID)
 	if err != nil {
 		return fmt.Errorf("load project: %w", err)
 	}
@@ -97,9 +139,14 @@ func (d *Dispatcher) Handle(ctx context.Context, job queue.Job) error {
 		return d.simulate.Handle(ctx, job)
 	}
 
-	done, err := queue.DoneSteps(ctx, d.pool, job.ID)
-	if err != nil {
-		return fmt.Errorf("load steps: %w", err)
+	// step_base only moves when a step is recorded, so 0 means no steps and
+	// saves a round trip per job for the jobs that never use them.
+	var done map[string]json.RawMessage
+	if job.StepBase > 0 {
+		done, err = queue.DoneSteps(ctx, d.pool, job.ID)
+		if err != nil {
+			return fmt.Errorf("load steps: %w", err)
+		}
 	}
 	env := protocol.Envelope{
 		ID:        job.ID,

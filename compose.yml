@@ -4,6 +4,10 @@ services:
   db:
     image: postgres:18-alpine
     restart: unless-stopped
+    # pg_stat_statements is loaded but stays off until someone runs
+    # CREATE EXTENSION pg_stat_statements; it is how the benchmark sees which
+    # statements a drain spends its time on (docs/study chapter 16, step 0).
+    command: ["postgres", "-c", "shared_preload_libraries=pg_stat_statements", "-c", "pg_stat_statements.track=all"]
     environment:
       POSTGRES_DB: runner
       POSTGRES_USER: runner

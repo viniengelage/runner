@@ -14,6 +14,7 @@ export DATABASE_URL="${DATABASE_URL:-postgres://runner:runner@localhost:5434/run
 # show timestamps from psql in local time
 export PGTZ="${TZ:-$(readlink /etc/localtime 2>/dev/null | sed 's#.*/zoneinfo/##')}"
 export RUNNER_LEASE_DURATION=3s
+export RUNNER_LOG_LEVEL=debug # "job completed" is a debug line; the lab reads it
 LOGS=$(mktemp -d)
 for port in 8097 8098 3999; do
   if lsof -iTCP:$port -sTCP:LISTEN >/dev/null 2>&1; then

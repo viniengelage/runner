@@ -71,7 +71,7 @@ func TestDurableSteps(t *testing.T) {
 	store := queue.NewStore(pool)
 	zero := 0
 	job, _, _ := store.Enqueue(ctx, p.ID, "report", json.RawMessage(`{}`), queue.Options{RetryDelayMS: &zero})
-	wp := worker.NewPool(store, New(pool, 5*time.Second),
+	wp := worker.NewPool(store, New(pool, 5*time.Second, 4),
 		worker.Config{Concurrency: 2, PollInterval: 20 * time.Millisecond, ShutdownTimeout: time.Second},
 		slog.New(slog.NewTextHandler(io.Discard, nil)))
 	runCtx, cancel := context.WithCancel(ctx)

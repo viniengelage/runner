@@ -112,6 +112,8 @@ runner user remove ana@empresa.com
 | `RUNNER_WORKER_CONCURRENCY` | `10` | Jobs simultâneos por instância |
 | `RUNNER_POLL_INTERVAL` | `2s` | Busca de reserva quando a fila está vazia. Jobs novos e retries acordam os workers na hora (fase 10); o polling cobre atrasos acima de 10 min e um `LISTEN` caído |
 | `RUNNER_METRICS_TOKEN` | vazio | Se definido, `/metrics` exige `Authorization: Bearer <token>` |
+| `RUNNER_LOG_LEVEL` | `info` | `debug` também registra cada job concluído |
+| `RUNNER_PPROF_ADDR` | vazio | Se definido (por exemplo `127.0.0.1:6060`), serve o profiler do Go ali, separado da API (`bench/profile.sh`) |
 | `RUNNER_SHUTDOWN_TIMEOUT` | `30s` | Quanto esperar pelos jobs em andamento ao desligar |
 | `RUNNER_DISPATCH_TIMEOUT` | `30s` | Quanto esperar pela resposta do app em cada job |
 | `RUNNER_LEASE_DURATION` | `30s` | Por quanto tempo um job é do worker sem heartbeat. Se a instância morrer, os jobs dela voltam para a fila depois disso. |

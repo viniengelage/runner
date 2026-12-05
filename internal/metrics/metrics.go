@@ -30,10 +30,16 @@ const (
 
 var buckets = []float64{0.01, 0.05, 0.1, 0.25, 0.5, 1, 2.5, 5, 10, 30, 60, 300}
 
+// claimBuckets are finer than buckets: a claim is one or a few round trips
+// to Postgres, so it lives between a fraction of a millisecond and a few.
+var claimBuckets = []float64{0.0005, 0.001, 0.002, 0.005, 0.01, 0.025, 0.05, 0.1, 0.25, 1}
+
 type Jobs struct {
 	mu        sync.Mutex
 	runs      map[[2]string]uint64 // queue, outcome
 	durations map[string]*histogram
+	claims    *histogram
+	claimed   uint64
 }
 
 type histogram struct {
@@ -43,7 +49,49 @@ type histogram struct {
 }
 
 func New() *Jobs {
-	return &Jobs{runs: map[[2]string]uint64{}, durations: map[string]*histogram{}}
+	return &Jobs{
+		runs:      map[[2]string]uint64{},
+		durations: map[string]*histogram{},
+		claims:    &histogram{counts: make([]uint64, len(claimBuckets)+1)},
+	}
+}
+
+// ObserveClaim records one call to the claim, and how many jobs it returned.
+// Jobs per claim (claimed / claims) is the number that says whether the
+// round trip is being wasted. Safe on a nil *Jobs.
+func (m *Jobs) ObserveClaim(took time.Duration, jobs int) {
+	if m == nil {
+		return
+	}
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	m.claims.observe(claimBuckets, took.Seconds())
+	m.claimed += uint64(jobs)
+}
+
+func (h *histogram) observe(bounds []float64, s float64) {
+	i, _ := slices.BinarySearch(bounds, s)
+	h.counts[i]++
+	h.sum += s
+	h.n++
+}
+
+func (h *histogram) write(w io.Writer, name, labels string, bounds []float64) {
+	sep := ""
+	if labels != "" {
+		sep = ","
+	}
+	var cum uint64
+	for i, le := range bounds {
+		cum += h.counts[i]
+		fmt.Fprintf(w, "%s_bucket{%s%sle=\"%g\"} %d\n", name, labels, sep, le, cum)
+	}
+	fmt.Fprintf(w, "%s_bucket{%s%sle=\"+Inf\"} %d\n", name, labels, sep, h.n)
+	if labels != "" {
+		labels = "{" + labels + "}"
+	}
+	fmt.Fprintf(w, "%s_sum%s %g\n", name, labels, h.sum)
+	fmt.Fprintf(w, "%s_count%s %d\n", name, labels, h.n)
 }
 
 // Observe records one finished attempt. Safe on a nil *Jobs.
@@ -59,11 +107,7 @@ func (m *Jobs) Observe(queue, outcome string, took time.Duration) {
 		h = &histogram{counts: make([]uint64, len(buckets)+1)}
 		m.durations[queue] = h
 	}
-	s := took.Seconds()
-	i, _ := slices.BinarySearch(buckets, s)
-	h.counts[i]++
-	h.sum += s
-	h.n++
+	h.observe(buckets, took.Seconds())
 }
 
 // Gauge is a point-in-time value of this process, read at scrape time.
@@ -85,16 +129,12 @@ func Write(ctx context.Context, w io.Writer, m *Jobs, pool *pgxpool.Pool, gauges
 		}
 		header(w, "runner_job_duration_seconds", "histogram", "How long attempts took, from claim to result.")
 		for _, q := range slices.Sorted(maps.Keys(m.durations)) {
-			h := m.durations[q]
-			var cum uint64
-			for i, le := range buckets {
-				cum += h.counts[i]
-				fmt.Fprintf(w, "runner_job_duration_seconds_bucket{queue=%s,le=\"%g\"} %d\n", quote(q), le, cum)
-			}
-			fmt.Fprintf(w, "runner_job_duration_seconds_bucket{queue=%s,le=\"+Inf\"} %d\n", quote(q), h.n)
-			fmt.Fprintf(w, "runner_job_duration_seconds_sum{queue=%s} %g\n", quote(q), h.sum)
-			fmt.Fprintf(w, "runner_job_duration_seconds_count{queue=%s} %d\n", quote(q), h.n)
+			m.durations[q].write(w, "runner_job_duration_seconds", "queue="+quote(q), buckets)
 		}
+		header(w, "runner_claim_duration_seconds", "histogram", "How long each claim took, including the ones that found nothing.")
+		m.claims.write(w, "runner_claim_duration_seconds", "", claimBuckets)
+		header(w, "runner_claimed_jobs_total", "counter", "Jobs taken by this instance's claims. Divided by runner_claim_duration_seconds_count, the jobs per claim.")
+		fmt.Fprintf(w, "runner_claimed_jobs_total %d\n", m.claimed)
 		m.mu.Unlock()
 	}
 	for _, g := range gauges {

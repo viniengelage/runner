@@ -30,6 +30,8 @@ func TestMetrics(t *testing.T) {
 	m := metrics.New()
 	m.Observe("emails", metrics.Completed, 300*time.Millisecond)
 	m.Observe("emails", metrics.Failed, 2*time.Second)
+	m.ObserveClaim(1500*time.Microsecond, 5)
+	m.ObserveClaim(300*time.Microsecond, 0)
 	srv := httptest.NewServer(NewHandler(Deps{
 		Pool: pool, Store: store, Logger: slog.New(slog.NewTextHandler(io.Discard, nil)),
 		Metrics: m, MetricsToken: "s3cret",
@@ -58,6 +60,11 @@ func TestMetrics(t *testing.T) {
 		`runner_job_duration_seconds_bucket{queue="emails",le="0.5"} 1`,
 		`runner_job_duration_seconds_bucket{queue="emails",le="+Inf"} 2`,
 		`runner_job_duration_seconds_count{queue="emails"} 2`,
+		`runner_claim_duration_seconds_bucket{le="0.0005"} 1`,
+		`runner_claim_duration_seconds_bucket{le="0.002"} 2`,
+		`runner_claim_duration_seconds_bucket{le="+Inf"} 2`,
+		`runner_claim_duration_seconds_count 2`,
+		`runner_claimed_jobs_total 5`,
 		`runner_worker_capacity 10`,
 		`runner_build_info{version="v1.2.3"} 1`,
 		`runner_jobs{project="app",queue="emails",state="pending"} 2`,

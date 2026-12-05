@@ -9,6 +9,8 @@ description: /metrics no formato Prometheus e alertas sugeridos.
 |---|---|---|
 | `runner_job_attempts_total{queue,outcome}` | counter | esta instância: `completed`, `retried`, `failed`, `discarded`, `step` |
 | `runner_job_duration_seconds{queue}` | histogram | esta instância, do claim ao resultado |
+| `runner_claim_duration_seconds` | histogram | esta instância, cada claim, inclusive os que não acharam nada |
+| `runner_claimed_jobs_total` | counter | esta instância, jobs que os claims pegaram; dividido por `runner_claim_duration_seconds_count`, os jobs por claim |
 | `runner_worker_busy`, `runner_worker_capacity` | gauge | esta instância |
 | `runner_jobs{project,queue,state}` | gauge | banco: prontos, rodando e falhas finais |
 | `runner_jobs_scheduled{project,queue}` | gauge | banco: pendentes que ainda não venceram |

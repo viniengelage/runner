@@ -15,6 +15,9 @@ export N="${N:-10000}" C="${C:-10}" RATE="${RATE:-200}" DURATION="${DURATION:-20
 PG="postgres://runner:runner@localhost:5434"
 OUT="$B/results/$(date +%Y%m%d-%H%M%S).jsonl"
 
+for port in 8095 8096; do
+  if lsof -nP -iTCP:$port -sTCP:LISTEN >/dev/null 2>&1; then echo "port $port is taken (a runner left from an earlier run?)" >&2; exit 1; fi
+done
 (cd "$ROOT" && docker compose up -d --wait db >/dev/null)
 if [[ " $TOOLS " == *" bullmq "* ]] && ! docker ps --format '{{.Names}}' | grep -qx runner-bench-redis; then
   docker rm -f runner-bench-redis >/dev/null 2>&1 || true

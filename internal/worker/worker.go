@@ -62,6 +62,8 @@ type Pool struct {
 	mu      sync.Mutex
 	running map[runKey]context.CancelFunc
 	busy    atomic.Int64
+
+	completer *completer // set while Run runs
 }
 
 // runKey includes the attempt: if the reaper takes a job back and this same
@@ -117,43 +119,85 @@ func (p *Pool) Run(ctx context.Context) error {
 	bg.Go(func() { p.heartbeatLoop(bgCtx) })
 	bg.Go(func() { p.reapLoop(ctx) })
 
+	p.completer = newCompleter(p.store, p.id, p.cfg.Concurrency, p.logger, p.cfg.Metrics)
+	go p.completer.run()
+
 	p.logger.Info("worker started", "concurrency", p.cfg.Concurrency, "lease", p.cfg.LeaseDuration)
+
+	// The low watermark. A slot freed while fewer than mark are free waits up
+	// to batchWait for others before the claim goes out: claiming the moment
+	// one slot frees makes batches of 1 or 2 that never grow back. New jobs,
+	// polls and an idle pool claim right away. (docs/study chapter 16, step 4)
+	mark := max(1, p.cfg.Concurrency/2)
+	claimNow := true // claim whatever is free
+	likely := false  // a slot freed or a batch came back full: jobs likely wait
+	var batchTimer <-chan time.Time
+	// Up to maxClaims claims in flight: with one, the slots freed while it
+	// waits on Postgres stay idle until it returns. Each claim reserves its
+	// slots before it goes out, so together they never take more jobs than
+	// there are slots.
+	inflight := 0
+	claimDone := make(chan bool, maxClaims) // true: the batch came back full
+	var claims sync.WaitGroup
 
 loop:
 	for {
 		free := cap(slots) - len(slots)
-		if free > 0 {
-			jobs, err := p.store.Claim(ctx, p.id, free, p.cfg.LeaseDuration)
-			if err != nil && ctx.Err() == nil {
-				p.logger.Error("claim failed", "err", err)
-			}
-			for _, job := range jobs {
+		if free > 0 && inflight < maxClaims && (claimNow || likely && free >= mark) {
+			claimNow, likely, batchTimer = false, false, nil
+			for range free {
 				slots <- struct{}{}
-				wg.Go(func() {
-					defer func() {
-						<-slots
-						select {
-						case freed <- struct{}{}:
-						default:
-						}
-					}()
-					p.execute(jobCtx, job)
-				})
 			}
-			// A full batch means more jobs are probably waiting: look again right away.
-			if len(jobs) == free {
-				continue
-			}
+			inflight++
+			claims.Go(func() {
+				began := time.Now()
+				jobs, err := p.store.Claim(ctx, p.id, free, p.cfg.LeaseDuration)
+				if err != nil && ctx.Err() == nil {
+					p.logger.Error("claim failed", "err", err)
+				}
+				p.cfg.Metrics.ObserveClaim(time.Since(began), len(jobs))
+				for _, job := range jobs {
+					wg.Go(func() {
+						defer func() {
+							<-slots
+							select {
+							case freed <- struct{}{}:
+							default:
+							}
+						}()
+						p.execute(jobCtx, job)
+					})
+				}
+				for range free - len(jobs) {
+					<-slots
+				}
+				claimDone <- len(jobs) == free
+			})
+			continue
 		}
 
 		select {
 		case <-ctx.Done():
 			break loop
+		case full := <-claimDone:
+			inflight--
+			likely = likely || full
 		case <-freed:
+			likely = true
+			if batchTimer == nil {
+				batchTimer = time.After(batchWait)
+			}
+		case <-batchTimer:
+			batchTimer = nil
+			claimNow = true
 		case <-p.cfg.Wake:
+			claimNow = true
 		case <-time.After(p.cfg.PollInterval):
+			claimNow = true
 		}
 	}
+	// A claim still out may start jobs: wg.Go must not race with wg.Wait.
+	claims.Wait()
 
 	p.logger.Info("worker stopping, waiting for running jobs", "running", len(slots))
 	done := make(chan struct{})
@@ -164,6 +208,9 @@ loop:
 
 	select {
 	case <-done:
+		// Every job has handed over its result: write what is left.
+		close(p.completer.in)
+		<-p.completer.done
 		p.logger.Info("worker stopped")
 	case <-time.After(p.cfg.ShutdownTimeout):
 		// These jobs stay 'running' with nobody working on them. Once their lease
@@ -174,8 +221,14 @@ loop:
 	return nil
 }
 
+const (
+	// batchWait is how long a freed slot may wait for the low watermark.
+	// Short next to any real job, long next to a fast one finishing.
+	batchWait = time.Millisecond
+	maxClaims = 2
+)
+
 func (p *Pool) execute(ctx context.Context, job queue.Job) {
-	log := p.logger.With("job", job.ID, "queue", job.Queue, "attempt", job.Attempts)
 	start := time.Now()
 
 	ctx, cancel := context.WithCancel(ctx)
@@ -193,29 +246,30 @@ func (p *Pool) execute(ctx context.Context, job queue.Job) {
 	p.busy.Add(1)
 	err := p.safeHandle(ctx, job)
 	p.busy.Add(-1)
+	took := time.Since(start)
+	if err == nil {
+		// Written in a batch with others; the slot is free from here on.
+		p.completer.in <- finished{job, took}
+		return
+	}
 
 	// The result must be recorded even if a shutdown started meanwhile.
 	writeCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
 	defer cancel()
 
 	// Decide, write, and only then log: a result that turns out to be stale
-	// (lease lost, cancelled) must not show up as "job completed".
+	// (lease lost, cancelled) must not show up as recorded.
+	log := p.logger.With("job", job.ID, "queue", job.Queue, "attempt", job.Attempts)
 	var applied bool
 	var writeErr error
 	var report func()
 	var outcome string
-	took := time.Since(start)
 	var step *queue.StepDone
 	switch {
 	case errors.As(err, &step):
 		applied, writeErr = p.store.RecordStep(writeCtx, job, p.id, *step)
 		outcome = metrics.Step
 		report = func() { log.Info("job step recorded", "step", step.ID, "sleep_until", step.SleepUntil, "took", took) }
-
-	case err == nil:
-		applied, writeErr = p.store.Complete(writeCtx, job, p.id)
-		outcome = metrics.Completed
-		report = func() { log.Info("job completed", "took", took) }
 
 	case job.Attempt() < job.MaxAttempts && retryable(err):
 		delay := retryDelay(err, time.Duration(job.RetryDelayMS)*time.Millisecond, job.Attempt())

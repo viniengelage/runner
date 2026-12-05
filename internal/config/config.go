@@ -19,6 +19,9 @@ type Config struct {
 	DispatchTimeout   time.Duration
 	LeaseDuration     time.Duration
 	MetricsToken      string
+	// PprofAddr, when set, serves net/http/pprof there, on its own listener so
+	// it never shares the API's port. Meant for localhost while profiling.
+	PprofAddr string
 }
 
 var schemaName = regexp.MustCompile(`^[a-z_][a-z0-9_]{0,62}$`)
@@ -30,6 +33,7 @@ func Load() (Config, error) {
 		HTTPAddr:    envOr("RUNNER_HTTP_ADDR", ":8080"),
 		// Empty: /metrics is open, like most Prometheus targets on a private network.
 		MetricsToken: os.Getenv("RUNNER_METRICS_TOKEN"),
+		PprofAddr:    os.Getenv("RUNNER_PPROF_ADDR"),
 	}
 	var errs []error
 	c.WorkerConcurrency, errs = intEnv("RUNNER_WORKER_CONCURRENCY", 10, errs)

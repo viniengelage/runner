@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"sync"
 	"time"
 
 	"github.com/jackc/pgx/v5"
@@ -108,10 +109,16 @@ const qualifiedColumns = `j.id, j.project_id, j.queue, j.payload, j.state, j.att
 type Store struct {
 	pool *pgxpool.Pool
 	hub  *notify.Hub
+
+	// Whether any queue has a limit, as last checked (see anyManaged).
+	managedMu  sync.Mutex
+	managedAny bool
+	managedAt  time.Time
+	managedTTL time.Duration
 }
 
 func NewStore(pool *pgxpool.Pool) *Store {
-	return &Store{pool: pool}
+	return &Store{pool: pool, managedTTL: time.Second}
 }
 
 // WithNotify makes the store announce changes: workers then claim new jobs
@@ -314,6 +321,44 @@ func (s *Store) Complete(ctx context.Context, job Job, workerID string) (applied
 	return s.finish(ctx, job, workerID, StateCompleted, nil, 0)
 }
 
+// CompleteMany is Complete for a batch of jobs claimed by workerID, in one
+// statement and one commit. The fence is still per job: a row whose attempt
+// or worker no longer matches, or that is no longer running, is left alone.
+// It returns the ids that were applied.
+func (s *Store) CompleteMany(ctx context.Context, jobs []Job, workerID string) ([]string, error) {
+	ids := make([]string, len(jobs))
+	attempts := make([]int32, len(jobs))
+	for i, j := range jobs {
+		ids[i], attempts[i] = j.ID, int32(j.Attempts)
+	}
+	rows, err := s.pool.Query(ctx, `
+		WITH j AS (
+			UPDATE jobs SET
+				state       = 'completed',
+				last_error  = NULL,
+				lease_until = NULL,
+				finished_at = now()
+			FROM unnest($1::uuid[], $2::int[]) AS done (id, attempts)
+			WHERE jobs.id = done.id AND jobs.attempts = done.attempts
+			  AND jobs.worker = $3 AND jobs.state = 'running'
+			RETURNING jobs.id, jobs.attempts, jobs.worker, jobs.started_at
+		), a AS (
+			INSERT INTO job_attempts (job_id, attempt, worker, started_at, finished_at, outcome)
+			SELECT id, attempts, worker, started_at, now(), 'completed' FROM j
+		)
+		SELECT id::text FROM j`,
+		ids, attempts, workerID,
+	)
+	if err != nil {
+		return nil, err
+	}
+	applied, err := pgx.CollectRows(rows, pgx.RowTo[string])
+	if err == nil {
+		s.published(false)
+	}
+	return applied, err
+}
+
 // Retry puts the job back in the queue, to be claimed again after delay.
 func (s *Store) Retry(ctx context.Context, job Job, workerID, reason string, delay time.Duration) (bool, error) {
 	return s.finish(ctx, job, workerID, StatePending, &reason, delay)
@@ -430,7 +475,7 @@ func (s *Store) Steps(ctx context.Context, jobID string) ([]Step, error) {
 // what the next request to the app carries.
 func DoneSteps(ctx context.Context, db Querier, jobID string) (map[string]json.RawMessage, error) {
 	rows, err := db.Query(ctx,
-		`SELECT step_id, coalesce(result, 'null'::jsonb) FROM job_steps WHERE job_id::text = $1 AND completed_at <= now()`, jobID)
+		`SELECT step_id, coalesce(result, 'null'::jsonb) FROM job_steps WHERE job_id = $1 AND completed_at <= now()`, jobID)
 	if err != nil {
 		return nil, err
 	}

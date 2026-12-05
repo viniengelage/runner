@@ -9,6 +9,7 @@ import (
 	"strings"
 
 	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/viniengelage/runner/migrations"
 )
 
@@ -16,8 +17,13 @@ import (
 // It is safe to run from several instances at once: they serialize on an advisory lock.
 func Migrate(ctx context.Context, url, schema string, logger *slog.Logger) error {
 	// A single connection, not a pool: a session advisory lock belongs to the
-	// connection that took it.
-	conn, err := pgx.Connect(ctx, url)
+	// connection that took it. Parsed as a pool URL anyway, so pool settings
+	// like pool_max_conns are accepted here and not sent to Postgres.
+	cfg, err := pgxpool.ParseConfig(url)
+	if err != nil {
+		return fmt.Errorf("parse DATABASE_URL: %w", err)
+	}
+	conn, err := pgx.ConnectConfig(ctx, cfg.ConnConfig)
 	if err != nil {
 		return fmt.Errorf("connect: %w", err)
 	}

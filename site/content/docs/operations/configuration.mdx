@@ -14,6 +14,8 @@ description: Environment variables.
 | `RUNNER_LEASE_DURATION` | `30s` | How long a job belongs to the worker without a heartbeat. If the instance dies, its jobs go back to the queue after this. |
 | `RUNNER_SHUTDOWN_TIMEOUT` | `30s` | How long to wait for jobs in progress on shutdown. |
 | `RUNNER_METRICS_TOKEN` | | If set, `/metrics` requires `Authorization: Bearer <token>`. |
+| `RUNNER_LOG_LEVEL` | `info` | `debug`, `info`, `warn` or `error`. Completed jobs are logged at `debug`; failures, retries and discarded results at `info` or above. |
+| `RUNNER_PPROF_ADDR` | | If set (say `127.0.0.1:6060`), serves Go's profiler (`/debug/pprof/`) on that address, apart from the API. For profiling; keep it on localhost. |
 
 ## Total concurrency
 

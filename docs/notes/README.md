@@ -17,6 +17,7 @@ What each phase built and what the labs showed. The reasons behind each choice a
 | [phase-8](phase-8.md) | TypeScript SDK |
 | [phase-10](phase-10.md) | Real time and metrics |
 | [phase-12](phase-12.md) | Durable steps |
+| [performance-1](performance-1.md) | Performance round 1: profiling the drain, the claim, batched completes |
 | [temporary-dashboard](temporary-dashboard.md) | The single-file HTML dashboard used during the early phases, and its lab |
 
 Phases 9 and 11 have no note: their reasoning is in decisions 009 and 010.

@@ -6,6 +6,7 @@ import (
 	"io"
 	"log/slog"
 	"net/http"
+	"net/http/pprof"
 	"os"
 	"os/signal"
 	"runtime/debug"
@@ -104,7 +105,16 @@ func main() {
 
 	// Logs go to stderr, data to stdout, so `KEY=$(runner project create ...)`
 	// captures only the key (docs/notes/phase-6.md).
-	logger := slog.New(slog.NewTextHandler(os.Stderr, nil))
+	// Read here, not in config.Load: the logger exists before the config, so
+	// a config error can be logged.
+	var level slog.Level
+	if v := os.Getenv("RUNNER_LOG_LEVEL"); v != "" {
+		if err := level.UnmarshalText([]byte(v)); err != nil {
+			fmt.Fprintf(os.Stderr, "RUNNER_LOG_LEVEL: %q is not debug, info, warn or error\n", v)
+			os.Exit(2)
+		}
+	}
+	logger := slog.New(slog.NewTextHandler(os.Stderr, &slog.HandlerOptions{Level: level}))
 
 	if err := run(ctx, os.Args[1:], logger); err != nil {
 		logger.Error("runner stopped", "err", err)
@@ -154,7 +164,7 @@ func serve(ctx context.Context, cfg config.Config, logger *slog.Logger) error {
 	store := queue.NewStore(pool).WithNotify(hub)
 	wake, _ := hub.Subscribe(notify.Ready)
 	jobMetrics := metrics.New()
-	workers := worker.NewPool(store, dispatch.New(pool, cfg.DispatchTimeout), worker.Config{
+	workers := worker.NewPool(store, dispatch.New(pool, cfg.DispatchTimeout, cfg.WorkerConcurrency), worker.Config{
 		Concurrency:     cfg.WorkerConcurrency,
 		PollInterval:    cfg.PollInterval,
 		ShutdownTimeout: cfg.ShutdownTimeout,
@@ -196,7 +206,32 @@ func serve(ctx context.Context, cfg config.Config, logger *slog.Logger) error {
 	g.Go(func() error { return workers.Run(gctx) })
 	g.Go(func() error { return schedule.NewScheduler(pool, logger).WithStore(store).Run(gctx) })
 	g.Go(func() error { return hub.Listen(gctx) })
+	if cfg.PprofAddr != "" {
+		g.Go(func() error { return servePprof(gctx, cfg.PprofAddr, logger) })
+	}
 	return g.Wait()
+}
+
+// servePprof serves the profiler on a listener of its own. The import also
+// registers it on http.DefaultServeMux; the API never serves that mux, so
+// keep it that way or the profiler shows up on the public port.
+func servePprof(ctx context.Context, addr string, logger *slog.Logger) error {
+	mux := http.NewServeMux()
+	mux.HandleFunc("/debug/pprof/", pprof.Index)
+	mux.HandleFunc("/debug/pprof/cmdline", pprof.Cmdline)
+	mux.HandleFunc("/debug/pprof/profile", pprof.Profile)
+	mux.HandleFunc("/debug/pprof/symbol", pprof.Symbol)
+	mux.HandleFunc("/debug/pprof/trace", pprof.Trace)
+	srv := &http.Server{Addr: addr, Handler: mux, ReadHeaderTimeout: 5 * time.Second}
+	go func() {
+		<-ctx.Done()
+		srv.Close()
+	}()
+	logger.Info("pprof listening", "addr", addr)
+	if err := srv.ListenAndServe(); err != nil && err != http.ErrServerClosed {
+		return fmt.Errorf("pprof: %w", err)
+	}
+	return nil
 }
 
 func project(ctx context.Context, cfg config.Config, args []string, logger *slog.Logger) error {

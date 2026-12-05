@@ -10,7 +10,10 @@ O runner ao lado de pg-boss, graphile-worker, River e BullMQ, numa máquina só,
 bench/run.sh                                         # todas as ferramentas e cenários, 3 rodadas cada
 TOOLS="runner river" SCENARIOS=drain REPEAT=1 bench/run.sh
 python3 bench/summarize.py bench/results/<arquivo>.jsonl  # tabelas com a mediana
+bench/profile.sh                                     # um drain do runner com pprof, trace e pg_stat_statements
 ```
+
+O `profile.sh` grava um perfil de CPU, um trace de execução, as instruções que o Postgres rodou, os commits e as linhas atualizadas, e as métricas do claim em `bench/results/profile-<hora>/` (comece pelo `summary.txt`). Foi assim que os números de `docs/notes/performance-1.pt-BR.md` apareceram.
 
 Precisa de Docker (o Postgres do `compose.yml` e um container Redis para o BullMQ, que o script sobe), Go, Node 22+ e `psql`. Instale os drivers Node uma vez com `(cd bench/node && npm install)`. Cada rodada usa um banco novo; o BullMQ recebe `FLUSHALL`.
 
@@ -38,19 +41,21 @@ No drain do runner, os jobs entram com `runAt` uma hora no futuro e um `UPDATE` 
 
 ## Resultados
 
-Apple M4 (10 núcleos, 16 GB), Postgres 18 em Docker com a configuração padrão, mediana de 3 rodadas (`results/20261205-010959.jsonl`):
+Apple M4 (10 núcleos, 16 GB), Postgres 18 em Docker com a configuração padrão, mediana de 3 rodadas (`results/20261205-121457.jsonl`):
 
 | | runner | graphile-worker | pg-boss | River | BullMQ |
 |---|---|---|---|---|---|
-| enqueue (jobs/s) | 4.488 | 4.815 | 3.372 | 5.935 | 31.339 |
-| drain (jobs/s) | 1.836 | 4.698 | 7.739 | 8.151 | 14.427 |
-| latência p50 (ms) | 2,3 | 1,3 | 1,6 | 1,6 | 1,0 |
-| latência p95 (ms) | 3,2 | 1,8 | 2,3 | 2,1 | 1,4 |
-| latência p99 (ms) | 6,1 | 3,0 | 3,8 | 3,3 | 2,1 |
+| enqueue (jobs/s) | 3.830 | 4.569 | 4.213 | 5.952 | 29.909 |
+| drain (jobs/s) | 8.664 | 6.123 | 6.176 | 8.650 | 23.832 |
+| latência p50 (ms) | 2,2 | 1,4 | 1,8 | 1,7 | 1,2 |
+| latência p95 (ms) | 3,6 | 2,3 | 2,5 | 2,6 | 1,9 |
+| latência p99 (ms) | 7,0 | 4,1 | 4,1 | 4,8 | 2,6 |
+
+Antes da primeira rodada de desempenho (`docs/notes/performance-1.pt-BR.md`), o runner drenava 1.836 jobs/s (`results/20261205-010959.jsonl`). Entre as duas rodadas, as outras ferramentas variaram bastante sem nenhuma mudança delas (o drain do BullMQ foi de 14.427 para 23.832, o do graphile-worker de 4.698 para 6.123): leia diferenças pequenas como ruído, e compare dentro de uma mesma rodada.
 
 ## Lendo com honestidade
 
 - **O runner é o único que chama um app por HTTP a cada job.** Os outros rodam o handler dentro do processo do worker. São ~1 ms por job que os outros não pagam, e isso compra apps serverless, qualquer linguagem e limites num lugar só. Ferramentas no mesmo processo ganham nos números brutos por construção.
-- **No drain, o runner fica atrás por motivos próprios, não pelo HTTP.** O handler leva ~1 ms de um ciclo de ~5,5 ms; o resto é claim e complete. O capítulo 16 tem as medidas e o plano.
+- **O drain empata com o River apesar do HTTP**, depois da rodada 1 (claim numa instrução só, resultados gravados em lote, dois claims em voo). Enqueue e latência não mudaram nessa rodada e continuam atrás: o enqueue é uma transação por job, e a latência paga a ida e volta HTTP. O capítulo 16 tem o plano para os dois.
 - **BullMQ é Redis**, em memória e sem AOF aqui. É a referência de teto, não uma meta para uma fila em Postgres.
 - Um notebook, outros containers rodando, Postgres padrão. Compare ferramentas dentro de uma mesma rodada, não com números de outra máquina.

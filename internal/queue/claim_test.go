@@ -152,3 +152,40 @@ func TestLimitedQueueDoesNotBlockOthers(t *testing.T) {
 }
 
 func ptr[T any](v T) *T { return &v }
+
+// TestNewLimitHoldsBeforeRecheck: with no limited queue, a store claims in
+// one statement and only asks again "is any queue limited?" once its answer
+// is old. A limit set meanwhile, by another instance, must hold anyway: the
+// single statement leaves limited queues out by itself, so their jobs wait
+// for the recheck instead of going out past the limit.
+func TestNewLimitHoldsBeforeRecheck(t *testing.T) {
+	pool := dbtest.NewSchema(t)
+	ctx := t.Context()
+	a, b := queue.NewStore(pool), queue.NewStore(pool) // two instances
+	a.SetManagedTTL(time.Hour)
+	p, _, _ := projects.Create(ctx, pool, "app", "", "")
+	for range 10 {
+		a.Enqueue(ctx, p.ID, "nfse", json.RawMessage(`{}`), queue.Options{})
+	}
+
+	if got, err := a.Claim(ctx, "w", 1, time.Minute); err != nil || len(got) != 1 {
+		t.Fatalf("first claim: %d jobs, %v", len(got), err)
+	}
+	// a now believes no queue is limited, for the next hour.
+	if _, err := b.SetQueue(ctx, p.ID, "nfse", ptr(2)); err != nil {
+		t.Fatal(err)
+	}
+	got, err := a.Claim(ctx, "w", 10, time.Minute)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(got) != 0 {
+		t.Fatalf("a stale store took %d jobs from a queue limited to 2 with 1 running", len(got))
+	}
+
+	a.SetManagedTTL(0) // the recheck
+	got, err = a.Claim(ctx, "w", 10, time.Minute)
+	if err != nil || len(got) != 1 {
+		t.Fatalf("after the recheck: %d jobs, %v; want the 1 the limit allows", len(got), err)
+	}
+}

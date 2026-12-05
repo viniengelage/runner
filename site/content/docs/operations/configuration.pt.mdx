@@ -14,6 +14,8 @@ description: Variáveis de ambiente.
 | `RUNNER_LEASE_DURATION` | `30s` | Por quanto tempo um job é do worker sem heartbeat. Se a instância morrer, os jobs dela voltam à fila depois disso. |
 | `RUNNER_SHUTDOWN_TIMEOUT` | `30s` | Quanto esperar pelos jobs em andamento ao desligar. |
 | `RUNNER_METRICS_TOKEN` | | Se definido, `/metrics` exige `Authorization: Bearer <token>`. |
+| `RUNNER_LOG_LEVEL` | `info` | `debug`, `info`, `warn` ou `error`. Jobs concluídos vão para o log em `debug`; falhas, retries e resultados descartados em `info` ou acima. |
+| `RUNNER_PPROF_ADDR` | | Se definido (por exemplo `127.0.0.1:6060`), serve o profiler do Go (`/debug/pprof/`) nesse endereço, separado da API. Para profiling; mantenha em localhost. |
 
 ## Concorrência total
 

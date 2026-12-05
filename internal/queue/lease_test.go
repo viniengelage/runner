@@ -53,6 +53,43 @@ func TestStaleAttemptIsFencedOff(t *testing.T) {
 	}
 }
 
+// The same fence when completes are written in batches: one statement for
+// several jobs must still check each job's own attempt. A stale attempt 1 and
+// a valid job go in the same batch; only the valid one is applied, and the
+// attempt 2 that replaced the stale one stays running.
+func TestBatchCompleteFencesEachJob(t *testing.T) {
+	pool := dbtest.NewSchema(t)
+	ctx := t.Context()
+	store := queue.NewStore(pool)
+	p, _, _ := projects.Create(ctx, pool, "test", "", "")
+	store.Enqueue(ctx, p.ID, "q", json.RawMessage(`{}`), queue.Options{})
+
+	first, _ := store.Claim(ctx, "w1", 1, time.Minute)
+	stale := first[0]
+	pool.Exec(ctx, `UPDATE jobs SET lease_until = now() - interval '1 second'`)
+	store.ReapExpired(ctx, 10)
+	again, _ := store.Claim(ctx, "w1", 1, time.Minute)
+	if len(again) != 1 || again[0].Attempts != 2 {
+		t.Fatalf("re-claim: %+v", again)
+	}
+	store.Enqueue(ctx, p.ID, "q", json.RawMessage(`{}`), queue.Options{})
+	valid, _ := store.Claim(ctx, "w1", 1, time.Minute)
+
+	applied, err := store.CompleteMany(ctx, []queue.Job{stale, valid[0]}, "w1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(applied) != 1 || applied[0] != valid[0].ID {
+		t.Fatalf("applied %v; want only the valid job %s", applied, valid[0].ID)
+	}
+	if j, _ := store.Get(ctx, p.ID, stale.ID); j.State != queue.StateRunning || j.Attempts != 2 {
+		t.Fatalf("the stale result touched attempt 2: state=%s attempts=%d", j.State, j.Attempts)
+	}
+	if j, _ := store.Get(ctx, p.ID, valid[0].ID); j.State != queue.StateCompleted {
+		t.Fatalf("valid job state=%s, want completed", j.State)
+	}
+}
+
 func TestReapWithoutAttemptsLeftFails(t *testing.T) {
 	pool := dbtest.NewSchema(t)
 	ctx := t.Context()

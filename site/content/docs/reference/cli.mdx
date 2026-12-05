@@ -17,7 +17,7 @@ All of them read `DATABASE_URL` and `RUNNER_SCHEMA` from the environment.
 | Command | |
 |---|---|
 | `runner project create <slug> [name] [--endpoint URL]` | Creates the project and prints the API key, only once, to stdout (`KEY=$(runner project create ...)`). |
-| `runner project endpoint <slug> <url>` | Changes the delivery endpoint. |
+| `runner project endpoint <slug> <url>` | Changes the delivery endpoint. Running instances pick it up within a second. |
 | `runner project secret <slug>` | Prints the signing secret. |
 
 The special endpoint `simulate://` uses a fake handler that reads `sleep_ms`, `fail` and `panic` from the payload. Use it to test the runner without an app.

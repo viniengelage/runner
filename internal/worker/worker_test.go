@@ -6,6 +6,7 @@ import (
 	"errors"
 	"io"
 	"log/slog"
+	"math/rand/v2"
 	"sync"
 	"testing"
 	"time"
@@ -147,3 +148,85 @@ func waitFor(t *testing.T, timeout time.Duration, cond func() bool) {
 }
 
 func ptr[T any](v T) *T { return &v }
+
+// With claims overlapping (maxClaims) and results written in batches, a pool
+// must still never run more than Concurrency handlers at once: each claim
+// reserves its slots before it goes out, and asks for no more than that.
+func TestOverlappingClaimsStayWithinConcurrency(t *testing.T) {
+	pool := dbtest.NewSchema(t)
+	ctx := t.Context()
+	store := queue.NewStore(pool)
+	p, _, _ := projects.Create(ctx, pool, "test", "", "")
+	const total, concurrency = 400, 4
+	for range total {
+		store.Enqueue(ctx, p.ID, "default", json.RawMessage(`{}`), queue.Options{})
+	}
+
+	var mu sync.Mutex
+	var running, peak, done int
+	handler := HandlerFunc(func(context.Context, queue.Job) error {
+		mu.Lock()
+		running++
+		peak = max(peak, running)
+		mu.Unlock()
+		time.Sleep(time.Duration(rand.IntN(1500)) * time.Microsecond)
+		mu.Lock()
+		running--
+		done++
+		mu.Unlock()
+		return nil
+	})
+	wp := NewPool(store, handler, Config{Concurrency: concurrency, PollInterval: 20 * time.Millisecond, ShutdownTimeout: time.Second}, quiet)
+	runCtx, cancel := context.WithCancel(ctx)
+	defer cancel()
+	go wp.Run(runCtx)
+
+	waitFor(t, 20*time.Second, func() bool {
+		mu.Lock()
+		defer mu.Unlock()
+		return done == total
+	})
+	if peak > concurrency {
+		t.Fatalf("%d handlers ran at once with Concurrency %d", peak, concurrency)
+	}
+}
+
+// The low watermark must not strand a slot. Three slots of four are stuck
+// in long jobs; the fourth frees. One free slot is under the mark (2), and
+// the job waiting in the queue must still start, after batchWait, not when
+// a long job ends.
+func TestFreedSlotUnderTheMarkIsUsed(t *testing.T) {
+	pool := dbtest.NewSchema(t)
+	ctx := t.Context()
+	store := queue.NewStore(pool)
+	p, _, _ := projects.Create(ctx, pool, "test", "", "")
+	for _, payload := range []string{`{"hold":true}`, `{"hold":true}`, `{"hold":true}`, `{}`, `{"last":true}`} {
+		store.Enqueue(ctx, p.ID, "default", json.RawMessage(payload), queue.Options{})
+		time.Sleep(time.Millisecond) // keep the claim order
+	}
+
+	release := make(chan struct{})
+	lastRan := make(chan struct{})
+	handler := HandlerFunc(func(ctx context.Context, job queue.Job) error {
+		var p struct{ Hold, Last bool }
+		json.Unmarshal(job.Payload, &p)
+		switch {
+		case p.Hold:
+			<-release
+		case p.Last:
+			close(lastRan)
+		}
+		return nil
+	})
+	wp := NewPool(store, handler, Config{Concurrency: 4, PollInterval: time.Hour, ShutdownTimeout: time.Second}, quiet)
+	runCtx, cancel := context.WithCancel(ctx)
+	defer cancel()
+	defer close(release)
+	go wp.Run(runCtx)
+
+	select {
+	case <-lastRan:
+	case <-time.After(2 * time.Second):
+		t.Fatal("the last job did not start: one free slot under the mark was never used")
+	}
+}
