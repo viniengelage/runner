@@ -8,6 +8,7 @@ import (
 	"net/http/httptest"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/viniengelage/runner/internal/db/dbtest"
 	"github.com/viniengelage/runner/internal/projects"
@@ -84,6 +85,22 @@ func TestDashboardReadModels(t *testing.T) {
 	get("/api/schedules", &ss)
 	if len(ss) != 1 || ss[0].ProjectSlug != "app" || ss[0].LastState != nil {
 		t.Errorf("schedules: %+v, want sweep:a of app, never fired", ss)
+	}
+
+	// The sheet: three upcoming runs a minute apart and the jobs it fired.
+	sched := ss[0]
+	queue.EnqueueWith(ctx, pool, p.ID, "emails", json.RawMessage(`{}`), queue.Options{ScheduleID: &sched.ID})
+	var detail struct {
+		Schedule schedule.Fired `json:"schedule"`
+		Upcoming []time.Time    `json:"upcoming"`
+		Jobs     []queue.Job    `json:"jobs"`
+	}
+	get("/api/schedules/"+sched.ID, &detail)
+	if detail.Schedule.Key != "sweep:a" || len(detail.Upcoming) != 3 || detail.Upcoming[2].Sub(detail.Upcoming[1]) != time.Minute || len(detail.Jobs) != 1 {
+		t.Errorf("schedule sheet: %+v", detail)
+	}
+	if resp, _ := client.Get(srv.URL + "/api/schedules/nope"); resp.StatusCode != 404 {
+		t.Errorf("unknown schedule: %d, want 404", resp.StatusCode)
 	}
 
 	put := func(path, body string) int {

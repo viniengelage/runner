@@ -17,6 +17,7 @@ import (
 	"github.com/viniengelage/runner/internal/notify"
 	"github.com/viniengelage/runner/internal/projects"
 	"github.com/viniengelage/runner/internal/queue"
+	"github.com/viniengelage/runner/internal/schedule"
 )
 
 // Management API used by the dashboard. Every route needs a session cookie
@@ -50,6 +51,7 @@ func registerManage(mux *http.ServeMux, d Deps) {
 	api.HandleFunc("GET /api/queues", m.listQueues)
 	api.HandleFunc("PUT /api/projects/{project}/queues/{name}", m.putQueue)
 	api.HandleFunc("GET /api/schedules", m.listSchedules)
+	api.HandleFunc("GET /api/schedules/{id}", m.getSchedule)
 	api.HandleFunc("POST /api/lab/claim", m.claimExperiment)
 }
 
@@ -329,6 +331,30 @@ func (m *manage) listSchedules(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	writeJSON(w, http.StatusOK, list)
+}
+
+// getSchedule is the schedule sheet: the schedule, its next fire times and
+// the jobs it fired last.
+func (m *manage) getSchedule(w http.ResponseWriter, r *http.Request) {
+	if m.Schedules == nil {
+		writeError(w, http.StatusNotFound, "not_found", "schedule not found")
+		return
+	}
+	f, err := m.Schedules.Fired(r.Context(), r.PathValue("id"))
+	if errors.Is(err, schedule.ErrNotFound) {
+		writeError(w, http.StatusNotFound, "not_found", "schedule not found")
+		return
+	}
+	if err != nil {
+		internalError(w, m.Logger, err)
+		return
+	}
+	jobs, err := m.Store.BySchedule(r.Context(), f.ID, 5)
+	if err != nil {
+		internalError(w, m.Logger, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"schedule": f, "upcoming": f.Upcoming(3), "jobs": jobs})
 }
 
 func decode(w http.ResponseWriter, r *http.Request, v any) bool {

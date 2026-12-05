@@ -51,6 +51,7 @@ O info é azul-petróleo para não se confundir com o roxo da marca.
 | Filas: ocupação do limite, fila, retry, falhas e "Alterar" | `exports/03-filas.png` |
 | Agendamentos: só leitura (o app declara pelo SDK), próximo e último disparo | `exports/03-agendamentos.png` |
 | Filas · folha "Limite de concorrência" (sem limite / no máximo N, com o efeito previsto) | `exports/03-filas-limite.png` |
+| Agendamentos · folha do agendamento (regra, próximos 3 disparos, últimos disparos com "Abrir job", payload) | `exports/03-agendamento-detalhe.png` |
 | Projetos: endpoint de cada um, simulado e sem endpoint, e os comandos do terminal | `exports/04-projetos.png` |
 | Entrar (claro, escuro e senha incorreta) | `exports/05-entrar.png`, `exports/05-entrar-erro.png` |
 
@@ -67,9 +68,14 @@ O info é azul-petróleo para não se confundir com o roxo da marca.
 - **O limite da fila pode ser alterado pelo painel** ("Alterar"), porque o runner aceita `PUT /v1/queues/{name}` de qualquer lado e a última escrita vale. A nota abaixo da tabela avisa isso.
 - **A pílula do topo mostra a conexão:** "Ao vivo" (positivo; "· atualiza a cada segundo" quando o SSE cai e o painel volta ao polling), "Conectando…" (neutro) e "Reconectando…" (atenção). Sem conexão, os números ficam parados e um aviso diz desde quando.
 
+### Decisões da rodada de limites e papéis
+
+- **A folha do agendamento também é só leitura.** Ela responde "quando roda de novo?" e "os últimos deram certo?". Cada disparo abre o job, e a nota no fim lembra que mudar é pelo app.
+- **Limite por chave e ritmo aparecem embaixo do limite total** ("1 por chave", "60 por minuto"), em legenda. A folha de limite só edita a concorrência e lista os outros limites, que vêm do app.
+- **Quem é viewer não vê botões de ação** ("Alterar", "Tentar de novo", "Cancelar job"). O rodapé diz "Só leitura" antes do e-mail. A API recusa do mesmo jeito; o painel só não oferece o que não vai funcionar.
+
 ## Ainda falta
 
-- A folha de um agendamento (hoje a linha leva direto ao último job).
 - O item "Configurações" do menu ainda não tem tela; o painel não o mostra.
 - Estados vazios de Jobs, Filas e Agendamentos (só a visão geral tem).
 - Componentes em `00 · Componentes` (pílula, item de menu, linha de tabela, folha), para as telas usarem instâncias.

@@ -166,6 +166,41 @@ type Fired struct {
 	LastAt      *time.Time `db:"last_at" json:"last_at"`
 }
 
+// Fired returns one schedule of any project by id, for the dashboard.
+func (s *Store) Fired(ctx context.Context, id string) (Fired, error) {
+	rows, err := s.pool.Query(ctx, `
+		SELECT `+qualified+`, p.slug AS project_slug,
+		       last.state AS last_state, last.id::text AS last_job_id, last.created_at AS last_at
+		FROM schedules s
+		JOIN projects p ON p.id = s.project_id
+		LEFT JOIN LATERAL (
+			SELECT id, state, created_at FROM jobs
+			WHERE schedule_id = s.id ORDER BY id DESC LIMIT 1
+		) last ON true
+		WHERE s.id::text = $1`, id)
+	if err != nil {
+		return Fired{}, err
+	}
+	f, err := pgx.CollectExactlyOneRow(rows, pgx.RowToStructByName[Fired])
+	if errors.Is(err, pgx.ErrNoRows) {
+		return Fired{}, ErrNotFound
+	}
+	return f, err
+}
+
+// Upcoming returns the next n fire times, starting with the stored next run.
+func (f Fired) Upcoming(n int) []time.Time {
+	out := []time.Time{f.NextRunAt}
+	for len(out) < n {
+		t, err := Next(f.Cron, f.Timezone, out[len(out)-1])
+		if err != nil {
+			break
+		}
+		out = append(out, t)
+	}
+	return out
+}
+
 // ListAll lists the schedules of every project, soonest first.
 func (s *Store) ListAll(ctx context.Context) ([]Fired, error) {
 	rows, err := s.pool.Query(ctx, `

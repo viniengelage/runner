@@ -264,6 +264,16 @@ func (s *Store) EnqueueBatch(ctx context.Context, projectID, queue string, paylo
 	return tag.RowsAffected(), err
 }
 
+// BySchedule returns the latest n jobs a schedule fired, newest first.
+func (s *Store) BySchedule(ctx context.Context, scheduleID string, n int) ([]Job, error) {
+	rows, err := s.pool.Query(ctx,
+		`SELECT `+columns+` FROM jobs WHERE schedule_id::text = $1 ORDER BY id DESC LIMIT $2`, scheduleID, n)
+	if err != nil {
+		return nil, err
+	}
+	return pgx.CollectRows(rows, pgx.RowToStructByName[Job])
+}
+
 func (s *Store) Get(ctx context.Context, projectID, id string) (Job, error) {
 	var uuid pgtype.UUID
 	if err := uuid.Scan(id); err != nil {

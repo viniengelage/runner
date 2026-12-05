@@ -69,6 +69,9 @@ export interface Schedule {
   last_state: State | null;
   last_job_id: string | null;
   last_at: string | null;
+  payload: unknown;
+  max_attempts: number | null;
+  timeout_ms: number | null;
 }
 
 export interface Project {

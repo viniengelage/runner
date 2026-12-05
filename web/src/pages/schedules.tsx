@@ -1,8 +1,8 @@
-import { usePoll, type Schedule } from '../api.ts';
-import { ago, n, when } from '../format.ts';
-import { go } from '../router.ts';
+import { usePoll, type Job, type Schedule } from '../api.ts';
+import { ago, duration, n, when } from '../format.ts';
+import { go, param, setParams } from '../router.ts';
 import { byProject } from '../state.ts';
-import { OfflineBanner, Skel, StatePill, cronText } from '../ui.tsx';
+import { Icon, OfflineBanner, Skel, StatePill, cronText } from '../ui.tsx';
 
 export function SchedulesPage() {
   const list = usePoll<Schedule[]>('/api/schedules', 2000);
@@ -67,7 +67,7 @@ export function SchedulesPage() {
         ) : (
           <div class="rows">
             {rows.map((s) => (
-              <div class="row" style={{ gap: '16px' }}>
+              <div class="row click" style={{ gap: '16px' }} onClick={() => setParams({ schedule: s.id })}>
                 <div class="grow">
                   <span class="t-body-m fg ellipsis">{s.key}</span>
                   <span class="t-cap">
@@ -86,7 +86,13 @@ export function SchedulesPage() {
                 </div>
                 <div style={{ width: '190px', display: 'flex', gap: '8px', alignItems: 'center' }}>
                   {s.last_state && s.last_job_id ? (
-                    <button style={{ display: 'flex', gap: '8px', alignItems: 'center' }} onClick={() => go('/jobs', { state: 'all', job: s.last_job_id })}>
+                    <button
+                      style={{ display: 'flex', gap: '8px', alignItems: 'center' }}
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        go('/jobs', { state: 'all', job: s.last_job_id });
+                      }}
+                    >
                       <StatePill job={{ state: s.last_state, attempts: 1 }} />
                       <span class="t-cap">{when(s.last_at)}</span>
                     </button>
@@ -99,6 +105,103 @@ export function SchedulesPage() {
           </div>
         )}
       </section>
+      <ScheduleSheet />
     </div>
   );
+}
+
+interface ScheduleDetail {
+  schedule: Schedule;
+  upcoming: string[];
+  jobs: Job[];
+}
+
+function ScheduleSheet() {
+  const id = param('schedule');
+  const d = usePoll<ScheduleDetail>(id ? `/api/schedules/${encodeURIComponent(id)}` : null, 5000);
+  if (!id) return null;
+  const v = d.value?.schedule.id === id ? d.value : undefined;
+  const s = v?.schedule;
+  const close = () => setParams({ schedule: null });
+
+  return (
+    <section class="sheet" role="dialog" aria-label="Detalhe do agendamento">
+      <div class="sheet-head">
+        <div style={{ flex: 1, display: 'flex', flexDirection: 'column', gap: '2px', minWidth: '0px' }}>
+          <span class="t-body-s ellipsis">{s?.key ?? 'Agendamento'}</span>
+          <span class="t-cap ellipsis">{s ? `Agendamento · ${s.queue} · ${s.project_slug}` : id}</span>
+        </div>
+        <button class="icon-btn" aria-label="Fechar" onClick={close}>
+          <Icon name="x" />
+        </button>
+      </div>
+      <div class="sheet-body">
+        {!v || !s ? (
+          d.value === undefined ? <Skel w="100%" h={120} r={10} /> : <span class="t-cap">Nenhum agendamento com esse id.</span>
+        ) : (
+          <>
+            <div class="now">
+              <div>
+                <span class="t-cap">Quando roda</span>
+                <span class="t-body-s">{cronText(s.cron)}</span>
+                <span class="t-cap">
+                  {s.cron} · {s.timezone}
+                </span>
+              </div>
+              <div>
+                <span class="t-cap">Cada disparo</span>
+                <span class="t-body-s">até {s.max_attempts ?? 3} tentativas</span>
+                <span class="t-cap">{s.timeout_ms ? `timeout de ${duration(s.timeout_ms)}` : 'timeout padrão do runner'}</span>
+              </div>
+            </div>
+            <div class="list">
+              <span class="t-cap-s">Próximos disparos</span>
+              {v.upcoming.map((t) => (
+                <div class="list-row">
+                  <span class="fg" style={{ flex: 1 }}>
+                    {when(t)}
+                  </span>
+                  <span class="t-cap">{ago(t)}</span>
+                </div>
+              ))}
+            </div>
+            <div class="list">
+              <span class="t-cap-s">Últimos disparos</span>
+              {v.jobs.length === 0 && <span class="t-cap">Ainda não disparou.</span>}
+              {v.jobs.map((j) => (
+                <div class="list-row click" onClick={() => go('/jobs', { state: 'all', job: j.id })}>
+                  <span style={{ width: '96px' }}>
+                    <StatePill job={j} />
+                  </span>
+                  <div style={{ flex: 1, display: 'flex', flexDirection: 'column', gap: '2px', minWidth: '0px' }}>
+                    <span class="fg">{when(j.created_at)}</span>
+                    <span class="t-cap ellipsis">{fireDetail(j)}</span>
+                  </div>
+                  <span class="link t-cap">Abrir job</span>
+                </div>
+              ))}
+            </div>
+            <div style={{ display: 'flex', flexDirection: 'column', gap: '8px' }}>
+              <span class="t-cap-s">Payload de cada disparo</span>
+              <pre class="code">{JSON.stringify(s.payload, null, 2)}</pre>
+            </div>
+            <div class="banner tone-info">
+              <Icon name="info" />
+              <span class="t-cap" style={{ color: 'inherit' }}>
+                O app declara este agendamento pelo SDK (runner.schedule). Para mudar o horário ou o payload, mude no app: a próxima sincronização vale.
+              </span>
+            </div>
+          </>
+        )}
+      </div>
+    </section>
+  );
+}
+
+function fireDetail(j: Job): string {
+  const tries = j.attempts === 1 ? '1 tentativa' : `${j.attempts} de ${j.max_attempts} tentativas`;
+  if (j.state === 'failed' && j.last_error) return `${tries} · ${j.last_error}`;
+  if (j.started_at && j.finished_at) return `${tries} · ${duration(new Date(j.finished_at).getTime() - new Date(j.started_at).getTime())}`;
+  if (j.state === 'pending' && j.attempts === 0) return 'esperando a vez';
+  return tries;
 }
