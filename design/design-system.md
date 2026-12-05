@@ -56,6 +56,9 @@ Info is teal so it is not confused with the brand purple.
 | Schedules · schedule sheet (rule, next 3 runs, last runs with "Open job", payload) | `exports/03-schedule-detail.png` |
 | Projects: each one's endpoint, simulated and without endpoint, and the terminal commands | `exports/04-projects.png` |
 | Sign in (light, dark and wrong password) | `exports/05-sign-in.png`, `exports/05-sign-in-error.png` |
+| Resources · off (what each metric group collects, cost, "Turn on collection") | `exports/06-resources-off.png` |
+| Resources: CPU, memory, workers, Postgres and GPU, charts per instance, instances table | `exports/06-resources.png` |
+| Resources · "Collection settings" sheet (groups, interval, retention, storage estimate) | `exports/06-resources-settings.png` |
 
 ### Decisions from the authentication round
 
@@ -75,6 +78,14 @@ Info is teal so it is not confused with the brand purple.
 - **The schedule sheet is also read only.** It answers "when does it run again?" and "did the last ones work?". Each run opens the job, and the note at the end reminds that changes go through the app.
 - **Per-key limit and rate appear below the total limit** ("1 per key", "60 per minute"), as a caption. The limit sheet only edits concurrency and lists the other limits, which come from the app.
 - **Viewers do not see action buttons** ("Change", "Retry", "Cancel job"). The footer says "Read only" before the email. The API refuses the same way; the dashboard just does not offer what will not work.
+
+### Decisions from the resources round
+
+- **Resources measures the runner, not the jobs.** Jobs run in the app; the screen shows each instance's process (CPU, memory, goroutines, GC, workers busy) and the Postgres they share. The subtitle says so, so nobody reads it as the app's usage.
+- **Collection is off by default and opt-in per group.** Process and Postgres come on together; Host and GPU stay off. GPU says "No device found" when NVML finds nothing, and the summary shows "Not detected" in tertiary text instead of a zero.
+- **Samples live in the runner's own tables**, every 10 s for 7 days by default, with the storage estimate in the sheet. Whoever already scrapes `/metrics` can leave it off; the off screen points there.
+- **Charts use the neutral text tones, one per instance**, never the brand color or the feedback colors: a line is not a state. A legend under each chart names the instances.
+- **Toggle:** 36×20 pill. On is `cor/marca/preencher` with a `sobre-marca` knob (the active item, so the brand color is allowed); off is `cor/texto/terciario` with a `superficie` knob. The activity icon (`Ícone/activity`) marks the menu item and the off state.
 
 ## Still missing
 

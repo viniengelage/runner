@@ -56,6 +56,9 @@ O info é azul-petróleo para não se confundir com o roxo da marca.
 | Agendamentos · folha do agendamento (regra, próximos 3 disparos, últimos disparos com "Abrir job", payload) | `exports/03-schedule-detail.png` |
 | Projetos: endpoint de cada um, simulado e sem endpoint, e os comandos do terminal | `exports/04-projects.png` |
 | Entrar (claro, escuro e senha incorreta) | `exports/05-sign-in.png`, `exports/05-sign-in-error.png` |
+| Recursos · desligado (o que cada grupo coleta, custo, "Turn on collection") | `exports/06-resources-off.png` |
+| Recursos: CPU, memória, workers, Postgres e GPU, gráficos por instância, tabela de instâncias | `exports/06-resources.png` |
+| Recursos · folha "Collection settings" (grupos, intervalo, retenção, estimativa de espaço) | `exports/06-resources-settings.png` |
 
 ### Decisões da rodada de autenticação
 
@@ -75,6 +78,14 @@ O info é azul-petróleo para não se confundir com o roxo da marca.
 - **A folha do agendamento também é só leitura.** Ela responde "quando roda de novo?" e "os últimos deram certo?". Cada disparo abre o job, e a nota no fim lembra que mudar é pelo app.
 - **Limite por chave e ritmo aparecem embaixo do limite total** ("1 por chave", "60 por minuto"), em legenda. A folha de limite só edita a concorrência e lista os outros limites, que vêm do app.
 - **Quem é viewer não vê botões de ação** ("Alterar", "Tentar de novo", "Cancelar job"). O rodapé diz "Só leitura" antes do e-mail. A API recusa do mesmo jeito; o painel só não oferece o que não vai funcionar.
+
+### Decisões da rodada de recursos
+
+- **Recursos mede o runner, não os jobs.** Os jobs rodam no app; a tela mostra o processo de cada instância (CPU, memória, goroutines, GC, workers ocupados) e o Postgres que elas dividem. O subtítulo diz isso, para ninguém ler como consumo do app.
+- **A coleta vem desligada e se liga por grupo.** Processo e Postgres ligam juntos; Host e GPU ficam desligados. GPU diz "No device found" quando o NVML não acha nada, e o resumo mostra "Not detected" em texto terciário em vez de um zero.
+- **As amostras ficam nas tabelas do próprio runner**, a cada 10 s por 7 dias por padrão, com a estimativa de espaço na folha. Quem já coleta `/metrics` pode deixar desligado; a tela desligada aponta para lá.
+- **Os gráficos usam os tons neutros de texto, um por instância**, nunca a cor de marca nem as cores de feedback: linha não é estado. Uma legenda embaixo de cada gráfico nomeia as instâncias.
+- **Chave (toggle):** pílula 36×20. Ligada é `cor/marca/preencher` com botão `sobre-marca` (é item ativo, então a cor de marca vale); desligada é `cor/texto/terciario` com botão `superficie`. O ícone activity (`Ícone/activity`) marca o item do menu e o estado desligado.
 
 ## Ainda falta
 
