@@ -4,6 +4,8 @@
 
 A self-hosted background job runner, inspired by trigger.dev, at a smaller scale: queues, retries, idempotency, scheduled tasks and a dashboard to follow it all. One Go binary and one Postgres.
 
+Documentation: https://viniengelage.github.io/runner
+
 It is also a study lab: every decision is in [`docs/decisions`](docs/decisions) and every phase has notes in [`docs/notes`](docs/notes). See the [roadmap](docs/roadmap.md).
 
 ## Running

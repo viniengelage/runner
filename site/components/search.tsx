@@ -15,7 +15,11 @@ import { useI18n } from 'fumadocs-ui/contexts/i18n';
 
 export default function DefaultSearchDialog(props: SharedProps) {
   const { locale } = useI18n();
-  const search = useStaticSearch({ locale });
+  // fumadocs only learns the base path from Vite, so Next passes it here.
+  const search = useStaticSearch({
+    locale,
+    from: `${process.env.NEXT_PUBLIC_BASE_PATH ?? ''}/api/search`,
+  });
 
   return (
     <SearchDialog {...search} {...props}>

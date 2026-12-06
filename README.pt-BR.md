@@ -4,6 +4,8 @@
 
 Um executor de jobs em segundo plano, self-hosted, inspirado no trigger.dev, em escala menor: filas, retries, idempotência, tarefas agendadas e um dashboard para acompanhar tudo. Um binário em Go e um Postgres.
 
+Documentação: https://viniengelage.github.io/runner/pt
+
 Também é um laboratório de estudo: cada decisão está em [`docs/decisions`](docs/decisions) e cada fase tem notas em [`docs/notes`](docs/notes). Veja o [roadmap](docs/roadmap.pt-BR.md).
 
 ## Rodando
